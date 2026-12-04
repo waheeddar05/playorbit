@@ -71,7 +71,9 @@ export async function GET(req: NextRequest, ctx: { params: Promise<Params> }) {
   const ctxAuth = await requireCenterAdminForCenter(req, centerId);
   if (!ctxAuth) return NextResponse.json({ error: 'Admin required' }, { status: 403 });
   const machines = await prisma.machine.findMany({
-    where: { centerId },
+    // Removed machines are gone from the center; keep them out of the
+    // admin list (their rows stay for booking history).
+    where: { centerId, archivedAt: null },
     orderBy: [{ displayOrder: 'asc' }, { createdAt: 'asc' }],
     include: {
       machineType: { select: { id: true, code: true, name: true, ballType: true, imageUrl: true } },

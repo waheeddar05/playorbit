@@ -48,6 +48,11 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<Params> }) 
   if (!machine || machine.centerId !== centerId) {
     return NextResponse.json({ error: 'Machine not found at this center' }, { status: 404 });
   }
+  // A removed machine is gone from the center for good; it must not come
+  // back through a stale admin tab's Activate / Edit.
+  if (machine.archivedAt) {
+    return NextResponse.json({ error: 'This machine was removed from the center' }, { status: 409 });
+  }
   if (parsed.data.resourceId) {
     const resource = await prisma.resource.findUnique({ where: { id: parsed.data.resourceId } });
     if (!resource || resource.centerId !== centerId) {
@@ -71,6 +76,18 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<Params> }) 
   return NextResponse.json(updated);
 }
 
+/**
+ * DELETE /api/admin/centers/[id]/machines/[machineId]
+ *   → deactivate (default; what the Deactivate button and older cached
+ *     admin bundles send). Reversible with PATCH { isActive: true }.
+ * DELETE …?remove=true
+ *   → remove the machine from the center. Deactivates it and stamps
+ *     `archivedAt`, so it leaves the admin list and can't be re-activated.
+ *
+ * Neither path deletes the row: bookings (`assignedMachineId`), packages
+ * pinned to it (`machineRowId`) and reports still point at it, and a hard
+ * delete would null those links and rewrite history.
+ */
 export async function DELETE(req: NextRequest, ctx: { params: Promise<Params> }) {
   const { id: centerId, machineId } = await ctx.params;
   const ctxAuth = await requireCenterAdminForCenter(req, centerId);
@@ -80,12 +97,16 @@ export async function DELETE(req: NextRequest, ctx: { params: Promise<Params> })
     return NextResponse.json({ error: 'Machine not found at this center' }, { status: 404 });
   }
 
-  // Soft-delete only — Booking rows reference machines via the legacy enum
-  // (or, in resource-based mode, via metadata) and we don't want to break
-  // history.
+  const remove = new URL(req.url).searchParams.get('remove') === 'true';
   const updated = await prisma.machine.update({
     where: { id: machineId },
-    data: { isActive: false },
+    data: remove
+      ? { isActive: false, archivedAt: machine.archivedAt ?? new Date() }
+      : { isActive: false },
   });
-  return NextResponse.json({ id: updated.id, isActive: updated.isActive });
+  return NextResponse.json({
+    id: updated.id,
+    isActive: updated.isActive,
+    removed: updated.archivedAt !== null,
+  });
 }

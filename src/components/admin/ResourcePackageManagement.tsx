@@ -172,6 +172,9 @@ export function ResourcePackageManagement() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState({ ...emptyForm });
+  // Package pending removal (confirm dialog) and the in-flight flag.
+  const [removeTarget, setRemoveTarget] = useState<PackageRow | null>(null);
+  const [removing, setRemoving] = useState(false);
   const [enabledCategories, setEnabledCategories] = useState<BookingCategory[] | null>(null);
   // Same filters, values and matching as the user Packages → Browse tab,
   // so an admin can find exactly the package a customer is looking at.
@@ -402,6 +405,30 @@ export function ResourcePackageManagement() {
       machineUpgrades: rules?.machineUpgrades ?? {},
     });
     window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  // Remove a package from this center's catalog. The server takes it off
+  // sale and hides it from this list; its purchase and booking history
+  // stay in reports.
+  const confirmRemove = async () => {
+    if (!removeTarget) return;
+    setRemoving(true);
+    try {
+      const res = await fetch(`/api/admin/packages/${removeTarget.id}`, { method: 'DELETE' });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Failed to remove package');
+      toast.success(
+        data.activeHolders > 0
+          ? `Package removed. ${data.activeHolders} customer${data.activeHolders === 1 ? '' : 's'} still held it.`
+          : 'Package removed',
+      );
+      setRemoveTarget(null);
+      await reload();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to remove package');
+    } finally {
+      setRemoving(false);
+    }
   };
 
   const toggleActive = async (p: PackageRow) => {
@@ -918,6 +945,14 @@ export function ResourcePackageManagement() {
                         >
                           <Pencil className="w-4 h-4" />
                         </button>
+                        <button
+                          onClick={() => setRemoveTarget(p)}
+                          className="p-1.5 text-red-400/70 hover:text-red-400 hover:bg-red-500/10 rounded-lg transition-colors cursor-pointer"
+                          title="Remove this package"
+                          aria-label={`Remove ${p.name}`}
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
                       </div>
                       )}
                     </div>
@@ -928,6 +963,22 @@ export function ResourcePackageManagement() {
           })}
         </div>
       )}
+
+      <ConfirmDialog
+        open={removeTarget !== null}
+        title={`Remove "${removeTarget?.name ?? ''}"?`}
+        message="It comes off sale and disappears from this list for good. Past purchases and bookings stay in reports."
+        warning={
+          removeTarget?._count && removeTarget._count.userPackages > 0
+            ? `${removeTarget._count.userPackages} purchase${removeTarget._count.userPackages === 1 ? '' : 's'} on record. Anyone with sessions left on it won't be able to book with it any more.`
+            : undefined
+        }
+        confirmLabel="Remove"
+        variant="danger"
+        loading={removing}
+        onConfirm={confirmRemove}
+        onCancel={() => setRemoveTarget(null)}
+      />
     </div>
   );
 }

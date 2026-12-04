@@ -63,7 +63,8 @@ export async function PUT(req: NextRequest, ctx: { params: Promise<Params> }) {
   );
 
   const updated = await prisma.machine.findMany({
-    where: { centerId },
+    // Same list the admin tab shows — removed machines stay hidden.
+    where: { centerId, archivedAt: null },
     orderBy: [{ displayOrder: 'asc' }, { createdAt: 'asc' }],
     include: {
       machineType: { select: { id: true, code: true, name: true, ballType: true, imageUrl: true } },
