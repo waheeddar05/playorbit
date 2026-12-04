@@ -2573,7 +2573,11 @@ export default function ResourceSlotsPage() {
 
             <button
               onClick={() => setShowConfirm(true)}
-              disabled={submitting || paymentProcessing}
+              // A package the server has rejected for this selection
+              // (e.g. a Day package on an evening slot) would only fail
+              // at commit, so stop the user here; the red reason is shown
+              // in the package panel above.
+              disabled={submitting || paymentProcessing || (packageCoversBooking && packageValidation?.valid === false)}
               className="flex items-center gap-2 bg-accent hover:bg-accent-light text-primary px-6 py-3 rounded-xl font-semibold text-sm transition-all active:scale-[0.97] disabled:opacity-50 cursor-pointer"
             >
               {submitting || paymentProcessing ? (

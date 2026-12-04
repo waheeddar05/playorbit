@@ -45,6 +45,7 @@ import { creditWallet, debitWallet, getWalletBalance, isWalletEnabled } from '@/
 import { log } from '@/lib/logger';
 import { getOperatorSlotCapacity } from '@/lib/operatorAssign';
 import { getTimeSlab, getTimeSlabConfig } from '@/lib/pricing';
+import { resolveResourceTimingCharge, type ExtraChargeRules } from '@/lib/packages';
 import { getPolicyValue } from '@/lib/policy';
 import {
   getCenterRecurringDiscountRules,
@@ -944,6 +945,25 @@ async function executeResourceBookingCore(
   // morning/evening operator schedule semantics.
   const timeSlabConfig = await getTimeSlabConfig(center.id, true);
 
+  // Day package on an evening slot: refuse up front unless the package
+  // carries an evening upgrade fee (charged per slot further down).
+  // Without this a DAY package with no fee set redeemed evening slots
+  // for ₹0. Checked before any payment or lock so the user gets a clear
+  // 400 instead of a free booking.
+  if (userPackage && !isMatchPractice) {
+    for (const plan of plans) {
+      const timing = resolveResourceTimingCharge(
+        userPackage.package.timingType,
+        getTimeSlab(plan.startTime, timeSlabConfig),
+        (userPackage.package.extraChargeRules || {}) as ExtraChargeRules,
+        timeSlabConfig.evening.start,
+      );
+      if (!timing.allowed) {
+        throw new ResourceBookingServiceError(timing.error, 400);
+      }
+    }
+  }
+
   // ─── Kit rental ──────────────────────────────────────────────────
   // The client sends `kitRental: true` when the user ticked the box.
   // The `kitRentalCharge` they send is informational — we re-read the
@@ -1312,10 +1332,19 @@ async function executeResourceBookingCore(
                   wicketTypeUpgrades?: Record<string, number>;
                   machineUpgrades?: Record<string, number>;
                 };
-                // DAY package, evening slot → upgrade charge.
-                if (userPackage.package.timingType === 'DAY' && slab === 'evening') {
-                  timingExtra = Math.max(0, Math.floor(rules.timingUpgrade ?? 0));
+                // DAY package, evening slot → upgrade charge. A DAY
+                // package with no fee was already refused before the
+                // transaction, so `allowed` is always true here.
+                const timing = resolveResourceTimingCharge(
+                  userPackage.package.timingType,
+                  slab,
+                  rules,
+                  timeSlabConfig.evening.start,
+                );
+                if (!timing.allowed) {
+                  throw new BookingResourceError(timing.error, 400);
                 }
+                timingExtra = timing.extra;
                 // Machine-ball package, leather-ball booking → upgrade.
                 if (
                   plan.category === 'MACHINE'
