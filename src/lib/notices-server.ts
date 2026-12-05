@@ -24,6 +24,21 @@ export async function requireNoticeAdmin(req: NextRequest) {
 /** Cap on how many live notices one center can push at a player at once. */
 export const MAX_LIVE_NOTICES = 10;
 
+/**
+ * Rows read per tone before ranking. The live list is read tone by tone
+ * and only then cut to MAX_LIVE_NOTICES, so a pile of newer Info notices
+ * ("No end" ones accumulate) can never crowd out an older Urgent one.
+ */
+export const LIVE_NOTICES_PER_TONE = 50;
+
+/**
+ * Notices that start within this window ride along with the live ones,
+ * so the app can show them the moment they start instead of on its next
+ * refresh. The client keeps only what is live right now (`isNoticeLive`).
+ */
+export const UPCOMING_NOTICES_WINDOW_MS = 24 * 60 * 60 * 1000;
+export const MAX_UPCOMING_NOTICES = 10;
+
 /** Rows the user-facing API needs (no author, no audit fields). */
 export const PUBLIC_NOTICE_SELECT = {
   id: true,
@@ -59,6 +74,19 @@ export function liveNoticesWhere(centerId: string, now: Date): Prisma.NoticeWher
       { OR: [{ startsAt: null }, { startsAt: { lte: now } }] },
       { OR: [{ endsAt: null }, { endsAt: { gt: now } }] },
     ],
+  };
+}
+
+/**
+ * Switched-on notices for a center (own + all-centers) that start after
+ * `now` and no later than `until`. Their end is after their start by
+ * validation, so it needs no check here.
+ */
+export function upcomingNoticesWhere(centerId: string, now: Date, until: Date): Prisma.NoticeWhereInput {
+  return {
+    isActive: true,
+    OR: [{ centerId }, { centerId: null }],
+    startsAt: { gt: now, lte: until },
   };
 }
 

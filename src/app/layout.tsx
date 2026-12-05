@@ -87,8 +87,12 @@ export default function RootLayout({
             <ErrorBoundary>
               <Navbar />
               <MultiCenterBanner />
-              {/* Admin-posted notices for the current center (Admin → Notices). */}
-              <AppNotices />
+              {/* Admin-posted notices for the current center (Admin → Notices).
+                  Own boundary with an empty fallback: a fault in the banner
+                  must never take the page under it down with it. */}
+              <ErrorBoundary fallback={<></>}>
+                <AppNotices />
+              </ErrorBoundary>
               <main className="pb-20 md:pb-0">{children}</main>
               <BottomNav />
               {/* Signed-in accounts with no name (every WhatsApp signup) get

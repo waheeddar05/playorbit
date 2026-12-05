@@ -143,6 +143,8 @@ export default function AdminNoticesPage() {
       }
       toast({ type: 'success', title: n.isActive ? 'Notice switched off' : 'Notice switched on' });
       await afterChange();
+    } catch {
+      toast({ type: 'error', title: 'Could not update the notice', message: 'Check your connection and try again.' });
     } finally {
       setBusyId(null);
     }
@@ -162,6 +164,8 @@ export default function AdminNoticesPage() {
       toast({ type: 'success', title: 'Notice deleted' });
       setDeleting(null);
       await afterChange();
+    } catch {
+      toast({ type: 'error', title: 'Could not delete the notice', message: 'Check your connection and try again.' });
     } finally {
       setBusyId(null);
     }

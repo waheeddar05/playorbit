@@ -1,7 +1,7 @@
 'use client';
 
 /**
- * Client store for in-app notices: the live notices per center and the
+ * Client store for in-app notices: the notices per center and the
  * player's dismissals, both mirrored to localStorage.
  *
  * Why a store and not component state:
@@ -13,9 +13,13 @@
  *   (the repo's react-hooks lint rules forbid it), and its server snapshot
  *   keeps SSR and hydration empty, so nothing mismatches.
  *
- * The live window is re-checked on read (`isNoticeLive`), and a timer
- * wakes the store at the next start/end time among the cached notices, so
- * a notice appears and disappears on time while the app stays open.
+ * The API sends the live notices plus those starting within 24 hours, and
+ * the store keeps only what is live right now (`isNoticeLive`). The live
+ * list is re-derived whenever a start or end time has passed since it was
+ * last worked out — checked on every read, when the app comes back to the
+ * foreground, and by a timer set for the next one — so a notice appears
+ * and disappears on time while the app stays open, even if the phone slept
+ * through the moment.
  */
 
 import { useSyncExternalStore } from 'react';
@@ -33,6 +37,35 @@ const MAX_TIMER_MS = 2 ** 31 - 1;
 const EMPTY: PublicNotice[] = [];
 const EMPTY_SET: ReadonlySet<string> = new Set();
 
+// ─── Shape check ─────────────────────────────────────────────────────
+
+/**
+ * Cached or fetched data is checked entry by entry before anything renders
+ * it. A malformed entry (an old shape left in storage, a bad response)
+ * would otherwise throw inside the banner on every page load, before the
+ * refetch that could replace it ever ran.
+ */
+function isNoticeShape(n: unknown): n is PublicNotice {
+  if (!n || typeof n !== 'object') return false;
+  const o = n as Record<string, unknown>;
+  const strOrNull = (v: unknown) => v == null || typeof v === 'string';
+  return (
+    typeof o.id === 'string' &&
+    typeof o.title === 'string' &&
+    typeof o.message === 'string' &&
+    typeof o.tone === 'string' &&
+    typeof o.updatedAt === 'string' &&
+    strOrNull(o.startsAt) &&
+    strOrNull(o.endsAt) &&
+    strOrNull(o.linkUrl) &&
+    strOrNull(o.linkLabel)
+  );
+}
+
+function cleanList(list: unknown): PublicNotice[] {
+  return Array.isArray(list) ? list.filter(isNoticeShape) : EMPTY;
+}
+
 // ─── Subscriptions ───────────────────────────────────────────────────
 
 const listeners = new Set<() => void>();
@@ -42,7 +75,7 @@ function emit() {
 }
 
 function onStorage(e: StorageEvent) {
-  // Another tab wrote — drop our memo so the next read reloads it.
+  // Another tab wrote — drop our copy so the next read reloads it.
   if (e.key === CACHE_KEY) {
     byCenter = null;
     scheduleBoundaryTick();
@@ -52,16 +85,25 @@ function onStorage(e: StorageEvent) {
   }
 }
 
+/** Back in the foreground: timers may not have run while asleep. */
+function onVisible() {
+  if (document.visibilityState !== 'visible') return;
+  scheduleBoundaryTick();
+  emit(); // reads re-derive the live list if a start/end passed meanwhile
+}
+
 function subscribe(cb: () => void): () => void {
   listeners.add(cb);
   if (listeners.size === 1) {
     window.addEventListener('storage', onStorage);
+    document.addEventListener('visibilitychange', onVisible);
     scheduleBoundaryTick();
   }
   return () => {
     listeners.delete(cb);
     if (listeners.size === 0) {
       window.removeEventListener('storage', onStorage);
+      document.removeEventListener('visibilitychange', onVisible);
       clearBoundaryTick();
     }
   };
@@ -70,9 +112,7 @@ function subscribe(cb: () => void): () => void {
 // ─── Notices per center ──────────────────────────────────────────────
 
 let byCenter: Record<string, PublicNotice[]> | null = null;
-/** Bumped whenever a cached notice crosses its start or end time. */
-let epoch = 0;
-const liveMemo = new Map<string, { source: PublicNotice[]; epoch: number; live: PublicNotice[] }>();
+const liveMemo = new Map<string, { source: PublicNotice[]; nextChangeAt: number; live: PublicNotice[] }>();
 const lastFetchAt = new Map<string, number>();
 const inFlight = new Map<string, Promise<void>>();
 let boundaryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -86,10 +126,13 @@ function readCache(): Record<string, PublicNotice[]> {
   } catch {
     parsed = null;
   }
-  byCenter =
-    parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-      ? (parsed as Record<string, PublicNotice[]>)
-      : {};
+  const next: Record<string, PublicNotice[]> = {};
+  if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+    for (const [centerId, list] of Object.entries(parsed as Record<string, unknown>)) {
+      next[centerId] = cleanList(list);
+    }
+  }
+  byCenter = next;
   return byCenter;
 }
 
@@ -104,30 +147,33 @@ function writeCache(centerId: string, notices: PublicNotice[]) {
   emit();
 }
 
+/** The first start or end time after `now` among these notices (Infinity if none). */
+function nextBoundaryAfter(list: readonly PublicNotice[], now: number): number {
+  let next = Infinity;
+  for (const n of list) {
+    for (const t of [n.startsAt, n.endsAt]) {
+      const ms = t ? Date.parse(t) : NaN;
+      if (ms > now && ms < next) next = ms;
+    }
+  }
+  return next;
+}
+
 function clearBoundaryTick() {
   if (boundaryTimer) clearTimeout(boundaryTimer);
   boundaryTimer = null;
 }
 
-/** Wake at the next start/end time among cached notices and re-filter. */
+/** Wake at the next start/end time among cached notices and re-read. */
 function scheduleBoundaryTick() {
   clearBoundaryTick();
   if (typeof window === 'undefined' || listeners.size === 0) return;
   const now = Date.now();
   let next = Infinity;
-  for (const list of Object.values(readCache())) {
-    if (!Array.isArray(list)) continue;
-    for (const n of list) {
-      for (const t of [n.startsAt, n.endsAt]) {
-        const ms = t ? Date.parse(t) : NaN;
-        if (ms > now && ms < next) next = ms;
-      }
-    }
-  }
+  for (const list of Object.values(readCache())) next = Math.min(next, nextBoundaryAfter(list, now));
   if (next === Infinity) return;
   boundaryTimer = setTimeout(() => {
     boundaryTimer = null;
-    epoch += 1;
     emit();
     scheduleBoundaryTick();
   }, Math.min(next - now + 250, MAX_TIMER_MS));
@@ -136,21 +182,28 @@ function scheduleBoundaryTick() {
 function liveSnapshot(centerId: string | null): PublicNotice[] {
   if (!centerId) return EMPTY;
   const source = readCache()[centerId];
-  if (!Array.isArray(source) || source.length === 0) return EMPTY;
+  if (!source || source.length === 0) return EMPTY;
+  const nowMs = Date.now();
   const memo = liveMemo.get(centerId);
-  if (memo && memo.source === source && memo.epoch === epoch) return memo.live;
-  const now = new Date();
+  // Same list and no start/end passed since it was worked out: hand back
+  // the very same array, as useSyncExternalStore requires.
+  if (memo && memo.source === source && nowMs < memo.nextChangeAt) return memo.live;
+  const now = new Date(nowMs);
   const live = source.filter((n) =>
     isNoticeLive({ isActive: true, startsAt: n.startsAt, endsAt: n.endsAt }, now),
   );
-  const entry = { source, epoch, live: live.length === source.length ? source : live };
+  const entry = {
+    source,
+    nextChangeAt: nextBoundaryAfter(source, nowMs),
+    live: live.length === source.length ? source : live.length === 0 ? EMPTY : live,
+  };
   liveMemo.set(centerId, entry);
   return entry.live;
 }
 
 /**
- * Fetch the live notices for `centerId` (the server resolves the center
- * from the same cookie). Deduped per center; throttled to one fetch per
+ * Fetch the notices for `centerId` (the server resolves the center from
+ * the same cookie). Deduped per center; throttled to one fetch per
  * NOTICES_REFRESH_MS unless `force`.
  */
 export function refreshNotices(centerId: string, { force = false } = {}): Promise<void> {
@@ -169,11 +222,11 @@ export function refreshNotices(centerId: string, { force = false } = {}): Promis
       // page rather than JSON — nothing to show then.
       const isJson = res.headers.get('content-type')?.includes('application/json') ?? false;
       if (!res.ok || res.redirected || !isJson) return;
-      const data = (await res.json()) as { centerId?: string | null; notices?: PublicNotice[] };
+      const data = (await res.json()) as { centerId?: string | null; notices?: unknown };
       // The cookie may have moved on (center switched mid-flight): only
       // store an answer about the center we asked for.
       if (data.centerId !== centerId || !Array.isArray(data.notices)) return;
-      writeCache(centerId, data.notices);
+      writeCache(centerId, cleanList(data.notices));
     } catch {
       // Offline / blip — keep the cached copy and let the next trigger retry.
       lastFetchAt.delete(centerId);
@@ -248,7 +301,6 @@ export function useDismissedNotices(): ReadonlySet<string> {
 export function __resetNoticesStoreForTests() {
   clearBoundaryTick();
   byCenter = null;
-  epoch = 0;
   liveMemo.clear();
   lastFetchAt.clear();
   inFlight.clear();

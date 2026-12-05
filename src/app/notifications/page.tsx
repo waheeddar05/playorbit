@@ -7,6 +7,7 @@ import { format } from 'date-fns';
 import { BookingCard } from '@/components/BookingCard';
 import type { BookingCardData } from '@/lib/booking-card';
 import { NoticesSection } from '@/components/notices/NoticesSection';
+import { ErrorBoundary } from '@/components/ui/ErrorBoundary';
 
 interface Notification {
   id: string;
@@ -191,7 +192,9 @@ export default function NotificationsPage() {
       {/* The center's live notices (Admin → Notices) — the banner's "more
           notices" link lands here, and it is where a dismissed one can be
           read again. */}
-      <NoticesSection />
+      <ErrorBoundary fallback={<></>}>
+        <NoticesSection />
+      </ErrorBoundary>
 
       {loading ? (
         <div className="flex items-center justify-center py-20 text-slate-400">

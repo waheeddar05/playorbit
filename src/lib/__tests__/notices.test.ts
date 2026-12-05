@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
+  isInternalNoticeLink,
   isNoticeDismissible,
   isNoticeLive,
   isSafeNoticeLink,
@@ -84,8 +85,21 @@ describe('isSafeNoticeLink', () => {
     ['//evil.example.com', false],
     ['/\\evil.example.com', false],
     ['packages', false],
-  ])('%s → %s', (url, ok) => {
+    // Browsers strip tab/CR/LF before resolving, so these open evil.example.
+    ['/\t/evil.example', false],
+    ['/\n/evil.example', false],
+    ['/\r/evil.example', false],
+    ['/ /evil.example', false],
+    ['https://exa\tmple.com', false],
+    ['', false],
+  ])('%j → %s', (url, ok) => {
     expect(isSafeNoticeLink(url)).toBe(ok);
+  });
+
+  it('only calls a link internal when it really stays in the app', () => {
+    expect(isInternalNoticeLink('/packages')).toBe(true);
+    expect(isInternalNoticeLink('/\t/evil.example')).toBe(false);
+    expect(isInternalNoticeLink('https://chat.whatsapp.com/abc')).toBe(false);
   });
 });
 
@@ -113,6 +127,16 @@ describe('NoticeInputSchema (create)', () => {
       endsAt: '2026-12-25T09:00:00.000Z',
     });
     expect(r.success).toBe(false);
+  });
+
+  it('takes only ISO date-times with a zone', () => {
+    const base = { title: 'x', message: 'y' };
+    expect(NoticeInputSchema.safeParse({ ...base, startsAt: '1' }).success).toBe(false);
+    expect(NoticeInputSchema.safeParse({ ...base, startsAt: 'Dec 25' }).success).toBe(false);
+    expect(NoticeInputSchema.safeParse({ ...base, startsAt: '2026-12-25T09:00' }).success).toBe(false);
+    expect(NoticeInputSchema.parse({ ...base, startsAt: '2026-12-25T09:00:00+05:30' }).startsAt).toEqual(
+      new Date('2026-12-25T03:30:00.000Z'),
+    );
   });
 
   it('turns ISO strings into Dates and blanks into null', () => {

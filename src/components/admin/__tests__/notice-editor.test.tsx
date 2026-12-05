@@ -71,16 +71,17 @@ describe('<NoticeEditor />', () => {
     fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Closed today' } });
     fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'Heavy rain.' } });
 
-    expect(screen.getByRole('region', { name: 'Notice: Closed today' })).toHaveTextContent('Heavy rain.');
+    expect(screen.getByRole('article', { name: 'Notice: Closed today' })).toHaveTextContent('Heavy rain.');
   });
 
-  it('previews Urgent without a close button', () => {
+  it('previews Urgent without a close button, and without re-announcing on every keystroke', () => {
     setup();
     fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Closed today' } });
     fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'Heavy rain.' } });
     fireEvent.click(screen.getByRole('radio', { name: 'Urgent' }));
 
-    expect(screen.getByRole('alert', { name: 'Urgent: Closed today' })).toBeInTheDocument();
+    expect(screen.getByRole('article', { name: 'Urgent: Closed today' })).toBeInTheDocument();
+    expect(screen.queryByRole('alert', { name: 'Urgent: Closed today' })).toBeNull();
     expect(screen.queryByRole('button', { name: /Dismiss notice/ })).toBeNull();
   });
 

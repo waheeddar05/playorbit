@@ -148,6 +148,59 @@ describe('AppNotices banner', () => {
     expect(screen.queryByText('New Yantra machine')).toBeNull();
   });
 
+  it('shows a notice that starts later the moment it starts, without a refetch', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    vi.setSystemTime(new Date('2026-12-24T03:29:00.000Z'));
+    // Sent ahead of time by the API (starts within 24 h).
+    serve([notice({ title: 'Closed on 25 December', startsAt: '2026-12-24T03:30:00.000Z' })]);
+    render(<AppNotices />);
+    await act(async () => {});
+    expect(screen.queryByText('Closed on 25 December')).toBeNull();
+
+    await act(async () => {
+      vi.advanceTimersByTime(61_000);
+    });
+    expect(screen.getByText('Closed on 25 December')).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('drops an ended notice when the app comes back after the phone slept through its end', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    vi.setSystemTime(new Date('2026-12-05T12:00:00.000Z'));
+    serve([notice({ endsAt: '2026-12-05T12:01:00.000Z' })]);
+    render(<AppNotices />);
+    await act(async () => {});
+    expect(screen.getByText('New Yantra machine')).toBeInTheDocument();
+
+    // The clock moves on but no timer runs (device asleep, tab frozen).
+    vi.setSystemTime(new Date('2026-12-05T13:00:00.000Z'));
+    fetchMock.mockReturnValue(new Promise(() => {})); // offline on wake
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    expect(screen.queryByText('New Yantra machine')).toBeNull();
+  });
+
+  it('skips malformed cached entries instead of crashing every page', async () => {
+    localStorage.setItem(
+      'po_notices_cache_v1',
+      JSON.stringify({ ctr_top: [{ id: 'broken' }, null, 'junk', notice({ title: 'Still fine' })] }),
+    );
+    fetchMock.mockReturnValue(new Promise(() => {})); // slow network: cache only
+
+    render(<AppNotices />);
+
+    expect(screen.getByText('Still fine')).toBeInTheDocument();
+  });
+
+  it('announces an Urgent notice to screen readers in the banner', async () => {
+    serve([notice({ id: 'urgent', tone: 'URGENT', title: 'Closed today' })]);
+    render(<AppNotices />);
+
+    expect(await screen.findByRole('alert', { name: 'Urgent: Closed today' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Notices' })).toBeInTheDocument();
+  });
+
   it('renders the cached list straight away on the next app open', async () => {
     serve([notice()]);
     const { unmount } = render(<AppNotices />);

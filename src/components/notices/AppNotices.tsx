@@ -86,12 +86,13 @@ export function AppNotices() {
   const more = visible.length - shown.length;
 
   return (
-    <div className="relative z-30 max-w-5xl mx-auto px-4 pt-3 space-y-2" aria-label="Notices">
+    <section className="relative z-30 max-w-5xl mx-auto px-4 pt-3 space-y-2" aria-label="Notices">
       {shown.map((n) => (
         <NoticeCard
           key={n.id}
           notice={n}
           collapsible
+          announce
           onDismiss={isNoticeDismissible(n.tone) ? () => dismissNotice(n) : undefined}
         />
       ))}
@@ -104,6 +105,6 @@ export function AppNotices() {
           <ChevronRight className="h-3 w-3" />
         </Link>
       )}
-    </div>
+    </section>
   );
 }

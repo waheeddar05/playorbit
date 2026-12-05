@@ -60,6 +60,7 @@ export function NoticeCard({
   onDismiss,
   collapsible = false,
   footer,
+  announce = false,
 }: {
   notice: NoticeCardData;
   /** Shows the close button when given. */
@@ -68,6 +69,12 @@ export function NoticeCard({
   collapsible?: boolean;
   /** Small print under the message (e.g. "Until 25 Dec, 9:00 PM"). */
   footer?: React.ReactNode;
+  /**
+   * Have screen readers read an Urgent notice out when it appears. Only the
+   * live banner sets it: in the admin list and the editor preview an alert
+   * role would re-read every Urgent card on load and on every keystroke.
+   */
+  announce?: boolean;
 }) {
   const tone = normalizeTone(notice.tone);
   const style = TONE_STYLES[tone];
@@ -79,9 +86,9 @@ export function NoticeCard({
   const linkLabel = notice.linkLabel?.trim() || DEFAULT_NOTICE_LINK_LABEL;
 
   return (
-    <section
+    <article
       aria-label={`${style.label}: ${notice.title}`}
-      role={tone === 'URGENT' ? 'alert' : undefined}
+      role={announce && tone === 'URGENT' ? 'alert' : undefined}
       className={`relative rounded-xl border px-3 py-2.5 sm:px-4 sm:py-3 ${style.wrap}`}
     >
       <div className="flex gap-2.5 sm:gap-3">
@@ -151,6 +158,6 @@ export function NoticeCard({
           <X className="h-3.5 w-3.5" />
         </button>
       )}
-    </section>
+    </article>
   );
 }

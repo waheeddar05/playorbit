@@ -140,23 +140,43 @@ export function noticeDismissKey(n: { id: string; updatedAt: string }): string {
 
 // ─── Links ───────────────────────────────────────────────────────────
 
+/** Origin used to prove a path link stays on our own site. */
+const IN_APP_ORIGIN = 'https://in-app.invalid';
+
+/**
+ * Whitespace and control characters. Browsers strip tab / CR / LF from a
+ * URL before resolving it, so "/\t/evil.example" would pass a naive "starts
+ * with one slash" check and still open evil.example.
+ */
+function hasControlOrSpace(s: string): boolean {
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c <= 0x20 || (c >= 0x7f && c <= 0x9f)) return true;
+  }
+  return false;
+}
+
 /**
  * A notice link is either an in-app path ("/packages") or an https URL
  * (a WhatsApp group, a form). Anything else — javascript:, data:, plain
- * http — is rejected so a notice can't become an injection vector.
+ * http, protocol-relative "//host", backslashes, embedded whitespace — is
+ * rejected so a notice can't become an injection vector or pass an
+ * off-site link off as an in-app one. A path must resolve to our own
+ * origin, which is what the browser will actually do with it.
  */
 export function isSafeNoticeLink(url: string): boolean {
-  if (url.startsWith('/')) return !url.startsWith('//') && !url.includes('\\');
+  if (!url || hasControlOrSpace(url) || url.includes('\\')) return false;
   try {
-    const u = new URL(url);
-    return u.protocol === 'https:';
+    if (url.startsWith('/')) return new URL(url, IN_APP_ORIGIN).origin === IN_APP_ORIGIN;
+    return new URL(url).protocol === 'https:';
   } catch {
     return false;
   }
 }
 
+/** A safe link that stays inside the app (rendered with next/link, same tab). */
 export function isInternalNoticeLink(url: string): boolean {
-  return url.startsWith('/') && !url.startsWith('//');
+  return url.startsWith('/') && isSafeNoticeLink(url);
 }
 
 // ─── Validation ──────────────────────────────────────────────────────
@@ -194,10 +214,12 @@ const optionalLink = blankToNull(NOTICE_LIMITS.linkUrl)
   )
   .optional();
 
+// Strict ISO 8601 with a zone ("2026-12-25T03:30:00.000Z" or "+05:30"),
+// which is all the editor ever sends. A loose Date.parse let "1" through
+// as 2001-01-01 and read zone-less dates in the server's timezone.
 const optionalInstant = z
-  .string()
+  .union([z.iso.datetime({ offset: true, error: 'Invalid date' }), z.literal('')])
   .nullable()
-  .refine((v) => v == null || v === '' || !Number.isNaN(Date.parse(v)), 'Invalid date')
   .transform((v) => (v ? new Date(v) : null))
   .optional();
 
