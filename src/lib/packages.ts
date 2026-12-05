@@ -131,6 +131,55 @@ export function getTimingExtraCharge(
 }
 
 /**
+ * Timing rule for RESOURCE_BASED packages (Toplay, ABCA's resource
+ * flow). A DAY package covers day slots. It covers an evening slot only
+ * when the admin has set an evening upgrade fee
+ * (`extraChargeRules.timingUpgrade` > 0), and then that fee is charged
+ * per slot. With no fee set the admin form promises "0 = no upgrade
+ * allowed", so the evening slot is refused instead of booked for free.
+ *
+ * Shared by `validatePackageBooking` (the slot-page preview) and
+ * `/api/slots/book-resource` (the commit) so the two cannot disagree:
+ * the preview used to quote a ₹125 default while the commit charged ₹0.
+ */
+export type ResourceTimingCharge =
+  | { allowed: true; extra: number }
+  | { allowed: false; error: string };
+
+export function resolveResourceTimingCharge(
+  packageTimingType: TimingType | string,
+  slotTimeSlab: 'morning' | 'evening',
+  rules: ExtraChargeRules | null | undefined,
+  eveningStart?: string,
+): ResourceTimingCharge {
+  if (packageTimingType !== 'DAY' || slotTimeSlab !== 'evening') {
+    return { allowed: true, extra: 0 };
+  }
+  const fee = Math.floor(Number(rules?.timingUpgrade ?? 0));
+  if (Number.isFinite(fee) && fee > 0) {
+    return { allowed: true, extra: fee };
+  }
+  return { allowed: false, error: dayPackageEveningError(eveningStart) };
+}
+
+/** "17:00" → "5 PM", "17:30" → "5:30 PM". Undefined in → undefined out. */
+function formatSlabStart(hhmm?: string): string | undefined {
+  if (!hhmm) return undefined;
+  const [h, m] = hhmm.split(':').map(Number);
+  if (!Number.isFinite(h)) return undefined;
+  const suffix = h >= 12 ? 'PM' : 'AM';
+  const h12 = h % 12 === 0 ? 12 : h % 12;
+  return m ? `${h12}:${String(m).padStart(2, '0')} ${suffix}` : `${h12} ${suffix}`;
+}
+
+export function dayPackageEveningError(eveningStart?: string): string {
+  const from = formatSlabStart(eveningStart);
+  return from
+    ? `This Day package covers day slots only. Slots from ${from} are evening slots: pick an earlier slot, or book this one without the package.`
+    : 'This Day package covers day slots only. Pick a day slot, or book this one without the package.';
+}
+
+/**
  * Calculate total extra charge for a package booking.
  */
 export function calculatePackageExtraCharge(
@@ -280,7 +329,14 @@ export async function validatePackageBooking(
   // upgrade here, since that's the one ABCA-shape extra charge that
   // also makes sense at Toplay (DAY package, evening slot).
   const isResourcePackage = userPackage.package.category !== null;
-  const tsConfig = timeSlabConfig || await getTimeSlabConfig();
+  // Resource packages are booked through /api/slots/book-resource,
+  // which classifies slots with the center's own TIME_SLAB_CONFIG
+  // (centerOnly). Use the same source here or the preview and the
+  // commit can put the same slot in different slabs.
+  const tsConfig = timeSlabConfig
+    || (isResourcePackage
+      ? await getTimeSlabConfig(userPackage.package.centerId, true)
+      : await getTimeSlabConfig());
   const slotTimeSlab = getTimeSlab(slotStartTime, tsConfig);
 
   let totalExtra: number;
@@ -288,7 +344,16 @@ export async function validatePackageBooking(
 
   if (isResourcePackage) {
     const rules = (userPackage.package.extraChargeRules as ExtraChargeRules | null) || {};
-    const timingExtra = getTimingExtraCharge(userPackage.package.timingType, slotTimeSlab, rules);
+    const timing = resolveResourceTimingCharge(
+      userPackage.package.timingType,
+      slotTimeSlab,
+      rules,
+      tsConfig.evening.start,
+    );
+    if (!timing.allowed) {
+      return { valid: false, error: timing.error };
+    }
+    const timingExtra = timing.extra;
     // Ball-type upgrade — if the package is machine-ball only and the
     // user is booking with leather balls, charge the upgrade fee.
     // BOTH / LEATHER packages have no upgrade. Skips for non-MACHINE

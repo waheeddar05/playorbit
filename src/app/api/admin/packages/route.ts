@@ -18,7 +18,9 @@ export async function GET(req: NextRequest) {
     const adminUser = await getAuthenticatedUser(req);
     const center = adminUser ? await resolveCurrentCenter(req, adminUser) : null;
 
-    const where: any = { isCustom: false };
+    // Removed packages (archivedAt set) stay out of the admin catalog;
+    // their rows remain for purchase/booking history and reports.
+    const where: any = { isCustom: false, archivedAt: null };
     if (!allCenters && center) {
       where.centerId = center.id;
     } else if (!allCenters && !center) {
@@ -169,6 +171,10 @@ export async function PUT(req: NextRequest) {
     const existing = await prisma.package.findUnique({ where: { id } });
     if (!existing) {
       return NextResponse.json({ error: 'Package not found' }, { status: 404 });
+    }
+    // A removed package can't be edited back onto sale from a stale tab.
+    if (existing.archivedAt) {
+      return NextResponse.json({ error: 'This package was removed' }, { status: 409 });
     }
 
     // Reconcile ball type against the effective (post-update) machine

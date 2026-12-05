@@ -289,6 +289,11 @@ model Machine {
   shortName           String?
   resourceId          String? // optional: which net/wicket this machine sits on
   isActive            Boolean     @default(true)
+  // Set when an admin removes the machine from the center ("Remove" in
+  // My Center → Machines). A removed machine is also inactive, drops out
+  // of the admin list, and cannot be re-activated. The row stays so past
+  // bookings, operator history and package pins keep resolving.
+  archivedAt          DateTime?
   displayOrder        Int         @default(0)
   // Per-instance pitch + ball compatibility. Drives the user-facing
   // pitch/ball chips on the resource-based slot picker, replacing the
@@ -672,6 +677,10 @@ model Package {
   price            Float
   extraChargeRules Json?
   isActive         Boolean            @default(true)
+  // Set when an admin removes the package from the catalog. A removed
+  // package is also inactive (off sale), drops out of the admin list and
+  // cannot be re-activated. Kept for UserPackage / PackageBooking history.
+  archivedAt       DateTime?
   isCustom         Boolean            @default(false)
   // Resource-based fields (Toplay). category + optional machineRowId
   // tell the engine which RESOURCE_BASED bookings can redeem this

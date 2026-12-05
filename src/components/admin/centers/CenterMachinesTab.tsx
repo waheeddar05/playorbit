@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { Plus, Loader2, Pencil, Check, X, Power, PowerOff, ChevronUp, ChevronDown } from 'lucide-react';
+import { Plus, Loader2, Pencil, Check, X, Power, PowerOff, ChevronUp, ChevronDown, Trash2 } from 'lucide-react';
 import { Field, TextInput, SelectInput, PrimaryButton, SecondaryButton, Banner } from './centerForms';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 
@@ -46,6 +46,9 @@ export function CenterMachinesTab({ centerId }: { centerId: string }) {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [confirmDeactivateId, setConfirmDeactivateId] = useState<string | null>(null);
   const [deactivating, setDeactivating] = useState(false);
+  const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
+  const [removing, setRemoving] = useState(false);
+  const [removeError, setRemoveError] = useState<string | null>(null);
   const [reordering, setReordering] = useState(false);
 
   // We no longer fetch resources here — the "default lane" picker has
@@ -78,6 +81,31 @@ export function CenterMachinesTab({ centerId }: { centerId: string }) {
       }
     } finally {
       setDeactivating(false);
+    }
+  };
+
+  // Remove a machine from the center for good. The server deactivates
+  // it and stamps `archivedAt`, so it drops out of this list and out of
+  // every booking flow; past bookings keep pointing at the row.
+  const confirmRemove = async () => {
+    if (!confirmRemoveId) return;
+    setRemoving(true);
+    setRemoveError(null);
+    try {
+      const res = await fetch(
+        `/api/admin/centers/${centerId}/machines/${confirmRemoveId}?remove=true`,
+        { method: 'DELETE' },
+      );
+      if (res.ok) {
+        setConfirmRemoveId(null);
+        refresh();
+      } else {
+        const data = await res.json().catch(() => ({}));
+        setRemoveError(data.error || 'Could not remove the machine');
+        setConfirmRemoveId(null);
+      }
+    } finally {
+      setRemoving(false);
     }
   };
 
@@ -152,6 +180,8 @@ export function CenterMachinesTab({ centerId }: { centerId: string }) {
           <Plus className="w-4 h-4" /> Add machine
         </PrimaryButton>
       </div>
+
+      {removeError && <Banner kind="error">{removeError}</Banner>}
 
       {showNew && (
         <MachineEditor
@@ -256,6 +286,14 @@ export function CenterMachinesTab({ centerId }: { centerId: string }) {
                           <Power className="w-3.5 h-3.5" />
                         </button>
                       )}
+                      <button
+                        onClick={() => setConfirmRemoveId(m.id)}
+                        className="p-1.5 rounded-lg text-red-400/70 hover:bg-red-500/10 hover:text-red-400 cursor-pointer"
+                        title="Remove from center"
+                        aria-label={`Remove ${m.name} from this center`}
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
                     </div>
                   </div>
                 )}
@@ -274,6 +312,17 @@ export function CenterMachinesTab({ centerId }: { centerId: string }) {
         loading={deactivating}
         onConfirm={confirmDeactivate}
         onCancel={() => setConfirmDeactivateId(null)}
+      />
+
+      <ConfirmDialog
+        open={confirmRemoveId !== null}
+        title={`Remove ${machines.find((m) => m.id === confirmRemoveId)?.name ?? 'machine'} from this center?`}
+        message="It disappears from this list and from booking for good, and can't be re-activated. Past bookings and reports keep it. Packages tied to this machine can't be redeemed on it any more."
+        confirmLabel="Remove"
+        variant="danger"
+        loading={removing}
+        onConfirm={confirmRemove}
+        onCancel={() => setConfirmRemoveId(null)}
       />
     </div>
   );
