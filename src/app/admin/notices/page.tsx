@@ -14,7 +14,7 @@ import {
   type NoticeFormValue,
 } from '@/components/admin/notices/NoticeEditor';
 import { useCenter } from '@/lib/center-context';
-import { formatNoticeTime, isoToIstInput, type AdminNotice, type NoticeStatus } from '@/lib/notices';
+import { formatNoticeTime, isoToIstInput, sortNotices, type AdminNotice, type NoticeStatus } from '@/lib/notices';
 import { refreshNotices } from '@/lib/notices-client';
 
 /**
@@ -30,8 +30,6 @@ const STATUS_CHIP: Record<NoticeStatus, { label: string; className: string }> = 
   OFF: { label: 'Off', className: 'bg-white/[0.05] text-slate-400 border-white/[0.1]' },
   ENDED: { label: 'Ended', className: 'bg-white/[0.05] text-slate-500 border-white/[0.08]' },
 };
-
-const STATUS_ORDER: Record<NoticeStatus, number> = { LIVE: 0, SCHEDULED: 1, OFF: 2, ENDED: 3 };
 
 function scheduleText(n: AdminNotice): string {
   const from = n.startsAt ? formatNoticeTime(n.startsAt) : null;
@@ -169,11 +167,16 @@ export default function AdminNoticesPage() {
     }
   };
 
-  const sorted = [...notices].sort(
-    (a, b) => STATUS_ORDER[a.status] - STATUS_ORDER[b.status] || Date.parse(b.createdAt) - Date.parse(a.createdAt),
-  );
-  const current = sorted.filter((n) => n.status === 'LIVE' || n.status === 'SCHEDULED');
-  const past = sorted.filter((n) => n.status === 'OFF' || n.status === 'ENDED');
+  // Showing now: in the order players see them (Urgent first). Then
+  // scheduled ones by start time, then the rest newest first.
+  const byStatus = (s: NoticeStatus) => notices.filter((n) => n.status === s);
+  const newestFirst = (list: AdminNotice[]) =>
+    [...list].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+  const current = [
+    ...sortNotices(byStatus('LIVE')),
+    ...[...byStatus('SCHEDULED')].sort((a, b) => Date.parse(a.startsAt ?? '') - Date.parse(b.startsAt ?? '')),
+  ];
+  const past = newestFirst([...byStatus('OFF'), ...byStatus('ENDED')]);
   const label = centerName || currentCenter?.name || 'this center';
 
   const renderNotice = (n: AdminNotice) => {
