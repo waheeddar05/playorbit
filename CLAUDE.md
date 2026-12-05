@@ -129,6 +129,18 @@ Text resolves center → global → `DEFAULT_BOOKING_NOTICE` (`src/lib/client-co
 
 Not carried on WhatsApp: `booking_detail` is a Meta-approved fixed-param template, so adding a line would need re-approval.
 
+### In-app notices (Admin → Notices)
+
+Messages an admin posts for players — closures, new machines, offers, events. Players see the current center's live notices in a banner under the navbar on every user page (`AppNotices`, mounted in the root layout after `MultiCenterBanner`), and the Alerts page (`/notifications`) lists all of them in full under "Notices" (`NoticesSection`, anchor `#notices`). Not the same thing as the `BOOKING_NOTICE` policy (one red rule on the booking confirmation) or `Notification` rows (per-user alerts).
+
+- **Model**: `Notice` (`centerId` NULL = every center, super admin only; `tone` INFO | IMPORTANT | URGENT as a validated string; optional `linkUrl`/`linkLabel`; optional `startsAt`/`endsAt`; `isActive`). A notice is live while `isActive` and now falls in `[startsAt, endsAt)`, and the rule lives in one place: `noticeStatus()` in `src/lib/notices.ts`, which the API, the admin list and the client cache all use.
+- **Banner rules**: two at most, Urgent → Important → Info, newest first, then "N more notices" → `/notifications#notices`. Info and Important close with an X; the dismissal is stored per device under `id@updatedAt`, so editing a notice shows it again. Urgent can't be dismissed. Set an end time instead. Hidden for signed-out visitors and on `/`, `/login`, `/otp`, `/centers`, `/verify-mobile`, `/maintenance`, `/privacy-policy`, `/notifications` and the admin/staff/operator layouts.
+- **Client store** (`src/lib/notices-client.ts`): one fetch serves the banner and the Alerts page; the list is cached in localStorage so it renders as soon as the center is known instead of pushing the page down after the fetch; a timer wakes at the next start/end time so a notice appears and disappears on time while the app stays open. Refetched on mount and center switch, and at most every 5 min on focus. `useSyncExternalStore` throughout, so there is no setState-in-effect and SSR/hydration stay empty.
+- **API**: `GET /api/notices` (current center + all-centers, live window applied in the query, `no-store`); `GET/POST /api/admin/notices`, `PATCH/DELETE /api/admin/notices/[id]`. Every admin verb re-reads the row and requires it to belong to the current center (an all-centers row is super-admin only and 404s for a center admin). PATCH is partial: keys left out are untouched (`NoticePatchSchema` keeps `.optional()` outside its transforms so a one-field edit can't null the rest), null or `""` clears.
+- **Access**: full center admins and super admins (`requireNoticeAdmin` in `src/lib/notices-server.ts`). Moderators are blocked in the API and in the middleware's `moderatorBlockedPrefixes`, the same as Offers, because a notice reaches every player of the center.
+- **Admin UI**: `src/app/admin/notices/page.tsx` + `src/components/admin/notices/NoticeEditor.tsx`. Times are typed as IST wall-clock values and converted explicitly (`istInputToIso` / `isoToIstInput`), whatever the admin's machine timezone, and there are presets: End of today / tomorrow / In 7 days / No end. The editor's live preview is the same `NoticeCard` players see. Links must be an in-app path (`/packages`) or `https://`; anything else is rejected on input and stripped on output.
+- Not sent on WhatsApp or as push; in-app only.
+
 ### API Route Pattern
 All API routes are in `src/app/api/`. Standard pattern for protected, center-scoped routes:
 ```typescript
@@ -496,6 +508,7 @@ The legacy `getRazorpayInstance()` and `verifyPaymentSignature(...)` are depreca
 | PromotionalOffer, RecurringSlotDiscount | center | |
 | OperatorAssignment, CashPaymentUser | center | |
 | Policy / CenterPolicy | global default + per-center override | use `getPolicyValue(key, centerId)` |
+| Notice | center, or all centers when `centerId` is NULL | in-app notices; all-centers rows are super-admin only |
 | User, Notification, Otp | global | a single user spans centers via `CenterMembership` |
 
 A `WALLET_SCOPE` policy ('CENTER' | 'GLOBAL') is reserved for future use — wallets stay per-center for now. To switch to global wallets later: relax `Wallet.centerId` to nullable, add a resolver that picks the right wallet based on the policy, and migrate existing per-center balances into a single global row per user.
