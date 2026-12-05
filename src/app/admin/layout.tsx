@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useState } from 'react';
 import { useCurrentUser } from '@/lib/current-user';
-import { LayoutDashboard, CalendarCheck, Users, Clock, Wrench, Package, Zap, SlidersHorizontal, ArrowLeft, Power, DatabaseZap, UserCog, Tag, Building2, AlertTriangle, HardHat, BookOpenCheck, Bell, Store } from 'lucide-react';
+import { LayoutDashboard, CalendarCheck, Users, Clock, Wrench, Package, Zap, SlidersHorizontal, ArrowLeft, Power, DatabaseZap, UserCog, Tag, Building2, AlertTriangle, HardHat, BookOpenCheck, Bell, Store, Megaphone } from 'lucide-react';
 import { signOut } from 'next-auth/react';
 import { AdminMobileNav } from '@/components/admin/AdminMobileNav';
 import { CenterSwitcher } from '@/components/admin/CenterSwitcher';
@@ -109,6 +109,9 @@ export default function AdminLayout({
     { href: '/admin/ground-staff', label: 'Ground Staff', icon: HardHat, models: ['RESOURCE_BASED'], hidden: !isAdmin },
     // Offers — full admins only. Restricted for moderators.
     { href: '/admin/offers', label: 'Offers', icon: Tag, hidden: !isAdmin },
+    // Notices — in-app announcements players see under the navbar.
+    // Full admins only: a notice reaches every player of the center.
+    { href: '/admin/notices', label: 'Notices', icon: Megaphone, hidden: !isAdmin },
     // Cricket Store — the store's back office. Store admins and super
     // admins only; the middleware and every /api/admin/shop route agree.
     { href: '/admin/shop', label: 'Cricket Store', icon: Store, hidden: !canManageStore },

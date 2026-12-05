@@ -135,24 +135,10 @@ export async function listUserCenters(
 }
 
 /**
- * Distance helper (Haversine, km). Used by the auto-suggest flow to pick
- * the nearest center for a given user location.
+ * Distance helper (Haversine, km). Lives in the client-safe `@/lib/geo` so
+ * the user app's center pickers share it; re-exported here for server code.
  */
-export function distanceKm(
-  lat1: number,
-  lon1: number,
-  lat2: number,
-  lon2: number,
-): number {
-  const R = 6371; // Earth radius (km)
-  const toRad = (deg: number) => (deg * Math.PI) / 180;
-  const dLat = toRad(lat2 - lat1);
-  const dLon = toRad(lon2 - lon1);
-  const a =
-    Math.sin(dLat / 2) ** 2 +
-    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
-  return 2 * R * Math.asin(Math.sqrt(a));
-}
+export { distanceKm } from '@/lib/geo';
 
 const centerSummarySelect = {
   id: true,

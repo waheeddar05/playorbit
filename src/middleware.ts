@@ -232,6 +232,9 @@ export async function middleware(req: NextRequest) {
         "/admin/coach",
         "/admin/ground-staff",
         "/admin/offers",
+        // Notices reach every player of the center — full admins only,
+        // like Offers. /api/admin/notices enforces the same rule.
+        "/admin/notices",
         // Marketplace (store catalog, prices, images) is pricing — full
         // admins only, same as Offers.
         "/admin/shop",
