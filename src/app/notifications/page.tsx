@@ -6,6 +6,7 @@ import { Bell, BellOff, CheckCircle, Clock, Loader2, Info, AlertCircle, Hash } f
 import { format } from 'date-fns';
 import { BookingCard } from '@/components/BookingCard';
 import type { BookingCardData } from '@/lib/booking-card';
+import { NoticesSection } from '@/components/notices/NoticesSection';
 
 interface Notification {
   id: string;
@@ -186,6 +187,11 @@ export default function NotificationsPage() {
           </button>
         )}
       </div>
+
+      {/* The center's live notices (Admin → Notices) — the banner's "more
+          notices" link lands here, and it is where a dismissed one can be
+          read again. */}
+      <NoticesSection />
 
       {loading ? (
         <div className="flex items-center justify-center py-20 text-slate-400">
