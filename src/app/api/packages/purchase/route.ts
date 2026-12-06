@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { getAuthenticatedUser } from '@/lib/auth';
 import { debitWallet, isWalletEnabled, getWalletBalance } from '@/lib/wallet';
+import { isPaymentEnabled, isPackagePaymentRequired } from '@/lib/razorpay';
 
 // POST /api/packages/purchase - Purchase a package
 export async function POST(req: NextRequest) {
@@ -28,6 +29,26 @@ export async function POST(req: NextRequest) {
     if (!pkg.isActive) {
       console.log('Package not active:', packageId);
       return NextResponse.json({ error: 'Package is not available' }, { status: 400 });
+    }
+
+    // This route takes no online payment. Where the package's own center
+    // requires one, it may only finish a purchase the wallet pays in full;
+    // everything else goes through create-order and Razorpay. Without this
+    // check, any signed-in user could take a paid package for free, and so
+    // could the packages page when its payment settings failed to load.
+    const [gatewayOn, packagePaymentRequired] = await Promise.all([
+      isPaymentEnabled(pkg.centerId),
+      isPackagePaymentRequired(pkg.centerId),
+    ]);
+    if (gatewayOn && packagePaymentRequired) {
+      const walletPaysAll =
+        paymentMethod === 'WALLET' && typeof walletDeduction === 'number' && walletDeduction >= pkg.price;
+      if (!walletPaysAll) {
+        return NextResponse.json(
+          { error: 'This package has to be paid for online. Nothing was charged.', code: 'PAYMENT_REQUIRED' },
+          { status: 402 },
+        );
+      }
     }
 
     // Users may buy the same package any number of times — each purchase is

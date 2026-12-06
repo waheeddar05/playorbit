@@ -123,11 +123,9 @@ export async function getRazorpayInstanceForCenter(centerId: string): Promise<Ra
  * accurate resolution — calling without it falls back to global only.
  */
 export async function isPaymentEnabled(centerId: string | null = null): Promise<boolean> {
-  try {
-    return await isPolicyEnabled('PAYMENT_GATEWAY_ENABLED', centerId);
-  } catch {
-    return false;
-  }
+  // Errors propagate on purpose (all three flags): reading a failed lookup
+  // as "payment not required" would hand out bookings and packages free.
+  return isPolicyEnabled('PAYMENT_GATEWAY_ENABLED', centerId);
 }
 
 /**
@@ -135,22 +133,14 @@ export async function isPaymentEnabled(centerId: string | null = null): Promise<
  * standard policy cascade.
  */
 export async function isSlotPaymentRequired(centerId: string | null = null): Promise<boolean> {
-  try {
-    return await isPolicyEnabled('SLOT_PAYMENT_REQUIRED', centerId);
-  } catch {
-    return false;
-  }
+  return isPolicyEnabled('SLOT_PAYMENT_REQUIRED', centerId);
 }
 
 /**
  * Check if payment is required for package purchases.
  */
 export async function isPackagePaymentRequired(centerId: string | null = null): Promise<boolean> {
-  try {
-    return await isPolicyEnabled('PACKAGE_PAYMENT_REQUIRED', centerId);
-  } catch {
-    return false;
-  }
+  return isPolicyEnabled('PACKAGE_PAYMENT_REQUIRED', centerId);
 }
 
 // ─── Order / signature / refund — per-center ────────────────────────

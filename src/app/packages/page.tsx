@@ -230,6 +230,13 @@ export default function PackagesPage() {
     const pkg = packages.find(p => p.id === packageId);
     if (!pkg) return;
 
+    // Without payment settings we can't tell whether this package must be
+    // paid online, so don't fall through to the free/offline purchase.
+    if (!paymentConfig) {
+      setMessage({ text: "Couldn't load payment settings. Please refresh and try again.", type: 'error' });
+      return;
+    }
+
     const walletDeduction = useWalletForPkg && walletBalance > 0 ? Math.min(walletBalance, pkg.price) : 0;
     const amountAfterWallet = pkg.price - walletDeduction;
 
