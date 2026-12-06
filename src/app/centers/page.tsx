@@ -5,26 +5,18 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { Building2, MapPin, Phone, Mail, Check, Loader2, Navigation, ArrowRight } from 'lucide-react';
 import { useCenter, type PublicCenter } from '@/lib/center-context';
 import { ContactFooter } from '@/components/ContactFooter';
-
-// Haversine distance, km. Inlined here so this file can stay a client
-// component without dragging in `next/headers`-using server modules.
-function distanceKm(lat1: number, lon1: number, lat2: number, lon2: number): number {
-  const R = 6371;
-  const toRad = (deg: number) => (deg * Math.PI) / 180;
-  const dLat = toRad(lat2 - lat1);
-  const dLon = toRad(lon2 - lon1);
-  const a =
-    Math.sin(dLat / 2) ** 2 +
-    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
-  return 2 * R * Math.asin(Math.sqrt(a));
-}
+import { distancesFrom, formatDistance, hasCoordinates, type LatLng } from '@/lib/geo';
+import { useUserLocation } from '@/lib/use-user-location';
 
 /**
  * /centers — public listing of every active PlayOrbit center.
  *
  * - Anyone can browse it, even unauthenticated visitors.
- * - "Use my location" button computes Haversine distance to each center
- *   and sorts ascending (browser geolocation, requires permission).
+ * - Distance: each center with a map pin shows how far it is from the
+ *   player, the list sorts nearest-first and the closest card is marked
+ *   Nearest. When the browser already allows location this happens on its
+ *   own; otherwise the "Use my location" button asks (useUserLocation —
+ *   the position stays on the device).
  * - Tapping a center calls /api/centers/select and redirects to /slots
  *   (or back to the URL the user came from via `?next=/foo`).
  */
@@ -51,28 +43,11 @@ function CentersPageInner() {
   const search = useSearchParams();
   const next = search.get('next') || '/slots';
   const { centers, currentCenterId, switchTo, loading } = useCenter();
-  const [coords, setCoords] = useState<{ lat: number; lon: number } | null>(null);
-  const [geoStatus, setGeoStatus] = useState<'idle' | 'requesting' | 'denied' | 'unsupported'>('idle');
   const [switching, setSwitching] = useState<string | null>(null);
-
-  // Geolocation is requested only when the user clicks the button — auto-
-  // prompting on load gets throttled by browsers and is annoying. The
-  // "unsupported" state is detected lazily, the same way.
-  const useMyLocation = () => {
-    if (!('geolocation' in navigator)) {
-      setGeoStatus('unsupported');
-      return;
-    }
-    setGeoStatus('requesting');
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        setCoords({ lat: pos.coords.latitude, lon: pos.coords.longitude });
-        setGeoStatus('idle');
-      },
-      () => setGeoStatus('denied'),
-      { enableHighAccuracy: false, timeout: 8000, maximumAge: 60_000 },
-    );
-  };
+  // Never prompts by itself: a fix is taken silently only when location is
+  // already allowed; otherwise the button below asks on tap.
+  const { coords, status: geoStatus, request: requestLocation } = useUserLocation();
+  const anyPinned = centers.some((c) => hasCoordinates(c));
 
   const sortedCenters = sortCenters(centers, coords);
 
@@ -103,30 +78,34 @@ function CentersPageInner() {
             </div>
           </div>
 
-          {centers.length >= 2 && (
+          {centers.length >= 2 && anyPinned && (
             <div className="mt-3">
               {coords ? (
                 <div className="text-[11px] text-emerald-400 flex items-center gap-1.5">
                   <Navigation className="w-3 h-3" />
                   Sorted by distance from your location
                 </div>
+              ) : geoStatus === 'unsupported' ? (
+                <div className="text-[11px] text-slate-500">
+                  Location isn&apos;t available in this browser — pick a center manually.
+                </div>
               ) : (
                 <button
-                  onClick={useMyLocation}
-                  disabled={geoStatus === 'requesting'}
+                  onClick={() => void requestLocation()}
+                  disabled={geoStatus === 'locating'}
                   className="text-xs flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/[0.04] border border-white/[0.08] text-slate-300 hover:bg-white/[0.06] hover:text-white cursor-pointer disabled:opacity-60"
                 >
-                  {geoStatus === 'requesting' ? (
+                  {geoStatus === 'locating' ? (
                     <Loader2 className="w-3 h-3 animate-spin" />
                   ) : (
                     <Navigation className="w-3 h-3" />
                   )}
-                  {geoStatus === 'requesting'
+                  {geoStatus === 'locating'
                     ? 'Locating…'
                     : geoStatus === 'denied'
-                      ? 'Location permission denied — pick manually'
-                      : geoStatus === 'unsupported'
-                        ? 'Geolocation not supported here — pick manually'
+                      ? 'Location is off — allow it to see distances, or pick manually'
+                      : geoStatus === 'unavailable'
+                        ? 'Couldn’t get your location — try again'
                         : 'Use my location to find nearest'}
                 </button>
               )}
@@ -144,7 +123,7 @@ function CentersPageInner() {
           </div>
         ) : (
           <ul className="space-y-3">
-            {sortedCenters.map(({ center, distance }) => {
+            {sortedCenters.map(({ center, distance, nearest }) => {
               const isCurrent = center.id === currentCenterId;
               const isSwitching = switching === center.id;
               return (
@@ -167,14 +146,19 @@ function CentersPageInner() {
                               <Check className="w-3 h-3" /> Current
                             </span>
                           )}
+                          {nearest && (
+                            <span className="text-[10px] uppercase tracking-wide font-bold px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400 flex items-center gap-1">
+                              <Navigation className="w-3 h-3" /> Nearest
+                            </span>
+                          )}
                         </div>
                         {center.description && (
                           <p className="text-xs text-slate-400 mt-0.5 line-clamp-2">{center.description}</p>
                         )}
                       </div>
                       {distance !== null && (
-                        <span className="text-[10px] uppercase tracking-wider font-bold text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-2 py-1 rounded-lg flex-shrink-0">
-                          {distance < 1 ? `${(distance * 1000).toFixed(0)} m` : `${distance.toFixed(1)} km`}
+                        <span className="text-[10px] font-bold tabular-nums whitespace-nowrap text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-2 py-1 rounded-lg flex-shrink-0">
+                          {formatDistance(distance)}
                         </span>
                       )}
                     </div>
@@ -233,16 +217,17 @@ function CentersPageInner() {
 
 function sortCenters(
   centers: PublicCenter[],
-  coords: { lat: number; lon: number } | null,
-): Array<{ center: PublicCenter; distance: number | null }> {
-  if (!coords) return centers.map((c) => ({ center: c, distance: null }));
-  const withDistance = centers.map((c) => {
-    if (c.latitude == null || c.longitude == null) {
-      return { center: c, distance: null as number | null };
-    }
-    return { center: c, distance: distanceKm(coords.lat, coords.lon, c.latitude, c.longitude) };
-  });
-  // Sort: known distances ascending, then unknown ones at the end.
+  coords: LatLng | null,
+): Array<{ center: PublicCenter; distance: number | null; nearest: boolean }> {
+  const { km, nearestId } = distancesFrom(coords, centers);
+  const withDistance = centers.map((c) => ({
+    center: c,
+    distance: km.get(c.id) ?? null,
+    nearest: c.id === nearestId,
+  }));
+  if (!coords) return withDistance;
+  // Sort: known distances ascending, then unknown ones at the end (stable,
+  // so those keep the admin's display order).
   withDistance.sort((a, b) => {
     if (a.distance == null && b.distance == null) return 0;
     if (a.distance == null) return 1;

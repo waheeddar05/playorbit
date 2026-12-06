@@ -81,6 +81,7 @@ model Center {
   centerPolicies      CenterPolicy[]
   wallets             Wallet[]
   ledgerEntries       LedgerEntry[]
+  notices             Notice[]
 }
 
 enum BookingModel {
@@ -398,6 +399,7 @@ model User {
   marketplaceInterests    MarketplaceInterest[]
   marketplacePreBookings  MarketplacePreBooking[]
   marketplaceProducts     MarketplaceProduct[] @relation("MarketplaceProductsCreated")
+  noticesCreated          Notice[]             @relation("NoticesCreated")
 }
 
 // Global policy / feature flags. Keys without a centerId in
@@ -1442,4 +1444,35 @@ model UserAddress {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
+}
+
+// ─── Notices ─────────────────────────────────────────────────────────
+//
+// In-app notices ("announcements") an admin posts for players: a banner
+// under the navbar on every user page plus a list on the Alerts page.
+// Rules, copy and the live-window logic live in src/lib/notices.ts.
+//
+// centerId NULL = shown at every center (super admin only). `tone` is a
+// plain string (INFO | IMPORTANT | URGENT), validated in the app, so a
+// new tone never needs a migration. startsAt / endsAt are optional; a
+// notice is live while isActive and now is inside [startsAt, endsAt).
+model Notice {
+  id          String    @id @default(cuid())
+  centerId    String?
+  title       String
+  message     String
+  tone        String    @default("INFO")
+  linkUrl     String?
+  linkLabel   String?
+  startsAt    DateTime?
+  endsAt      DateTime?
+  isActive    Boolean   @default(true)
+  createdById String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  center    Center? @relation(fields: [centerId], references: [id], onDelete: Cascade)
+  createdBy User?   @relation("NoticesCreated", fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([centerId, isActive])
 }
