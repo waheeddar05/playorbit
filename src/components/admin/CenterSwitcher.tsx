@@ -190,9 +190,12 @@ export function CenterSwitcher({ compact = false }: { compact?: boolean } = {}) 
       </button>
 
       {open && (
+        // The compact trigger sits at the left of the phone header, so the
+        // menu opens from its left edge. Anchored right, it ran ~40px off
+        // the left of the screen.
         <div
           className={`absolute mt-1 rounded-xl bg-[#0b1726] border border-white/[0.10] shadow-2xl z-50 overflow-hidden ${
-            compact ? 'right-0 min-w-[14rem]' : 'left-0 right-0'
+            compact ? 'left-0 min-w-[14rem]' : 'left-0 right-0'
           }`}
         >
           {noAccess && (
