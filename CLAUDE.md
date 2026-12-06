@@ -225,9 +225,17 @@ The `User.isSuperAdmin` boolean column is the source of truth. Super admins bypa
 - API routes: `/api/admin/centers`, `/api/admin/centers/[id]`, `/api/admin/centers/[id]/{machines,resources,members,policies}`, `/api/admin/machine-types`
 
 ### Center switcher (admin sidebar)
-`src/components/admin/CenterSwitcher.tsx` (desktop sidebar, and `compact` in the phone header) shows the active center and lets the user switch via `POST /api/centers/select`, which sets the `selectedCenterId` cookie and remounts the app. Its list comes from `/api/centers/me?audience=admin`: the centers where the user holds an ADMIN or MODERATOR membership, or every active center for a super admin.
+`src/components/admin/CenterSwitcher.tsx` (desktop sidebar, and `compact` in the phone header) shows the active center and lets the user switch via `POST /api/centers/select`, which sets the `selectedCenterId` cookie and remounts the app. Its list comes from `/api/centers/me?audience=admin`: the **active** centers where the user holds an ADMIN or MODERATOR membership, or every active center for a super admin.
 
-It always names the center the panel is actually on (the cookie's center), even when that center isn't in the list. It never shows another center in its place: it used to fall back to the first listed center, so an admin who opened the panel on a center they don't run (Rahul on a new center, Dec 2026) read "TopPlay" while every request went to the other center. Such a center is shown amber with **No admin access**, and the dropdown offers the user's own centers. Its name comes from the user-side center context, or from `currentCenter` in the `/api/centers/me` payload (a super admin's inactive center is in neither list, and shows as Inactive). The switcher is hidden only when the user runs no centers, or runs exactly one and is on it.
+- **It always names the center the panel is actually on.** That is the center the server resolves: the cookie, else the user's first membership, else the default center. It does so even when that center isn't in the list, and never shows another center in its place. It used to fall back to the first listed center, so an admin who opened the panel on a center they don't run (Rahul on a new center, Dec 2026) read "TopPlay" while every request went to the other center.
+- **Where the name comes from:** the list, else the user-side center context, else `currentCenter` in the `/api/centers/me` payload. Inactive centers are in neither list. Each source is checked against the selection, because a payload fetched before a switch still names the old center.
+- **Captions.** Access is judged by the user's memberships (`adminCenterIds` / `moderatorCenterIds` in the payload), not by the list:
+  - A center the user doesn't run is shown amber, **Not your center**, and the dropdown offers their own centers.
+  - An inactive center is captioned **Inactive**. On the phone the pill shows a power-off icon instead, since the word would crowd the header, and the open menu says the center is inactive.
+  - A center the user only moderates is captioned **Moderator**, and is tagged that way in the dropdown.
+- **When it's hidden:** when the user runs no centers, or runs exactly one and is on it. The phone pill is also hidden while the list loads.
+- **A failed load** is retried after 1.5 s and 4 s (the endpoint answers 503 on a database cold start). If it still fails, the trigger names the center from the context but is disabled.
+- **Phone menu.** It opens from the pill's left edge at a fixed `w-56`. The mobile admin header is `relative z-40`, because its backdrop-blur makes it a stacking context, and without a z-index the page painted over the menu.
 
 ### User-side center experience (phase 4)
 - `CenterProvider` in `src/lib/center-context.tsx` is mounted via `Providers.tsx`. Any user-app component can call `useCenter()` to read `{ centers, currentCenter, switchTo, refresh }`.

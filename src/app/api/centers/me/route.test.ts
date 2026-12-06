@@ -67,6 +67,15 @@ describe('GET /api/centers/me?audience=admin — centers the user can run', () =
     });
   });
 
+  it('lists a center once when the user is both ADMIN and MODERATOR there', async () => {
+    getUser.mockResolvedValue(user([
+      { centerId: 'ctr_abca', role: 'ADMIN' },
+      { centerId: 'ctr_abca', role: 'MODERATOR' },
+    ]));
+    await get('?audience=admin');
+    expect(centerFindMany.mock.calls[0][0].where.id).toEqual({ in: ['ctr_abca'] });
+  });
+
   it('skips the query for a user who runs no center', async () => {
     getUser.mockResolvedValue(user([{ centerId: 'ctr_topplay', role: 'OPERATOR' }]));
     const body = await (await get('?audience=admin')).json();

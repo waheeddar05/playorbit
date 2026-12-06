@@ -13,9 +13,9 @@ import { sanitizeApiError } from '@/lib/api-errors';
  * audience=user (default) — every active center. Used by the public
  *   user-side selector (in the Navbar). Centers are public; permissions
  *   are enforced per-route.
- * audience=admin — only the centers where the current user can open the
- *   admin panel: an ADMIN or MODERATOR membership (super admins still see
- *   every active center). Used by the admin sidebar switcher so an ABCA
+ * audience=admin — only the active centers where the current user can open
+ *   the admin panel: an ADMIN or MODERATOR membership (super admins still
+ *   see every active center). Used by the admin sidebar switcher so an ABCA
  *   admin can't accidentally start editing Toplay's data via a cookie flip.
  *
  * Both audiences also return `currentCenter`, the center this request
