@@ -118,7 +118,7 @@ export async function POST(req: NextRequest) {
       // payment as it is: the reconciler picks it up once keys are back.
       log.error(baseCtx, `Cannot verify: ${err.message}`);
       return NextResponse.json(
-        { error: 'We could not confirm this payment yet. If money was taken, it will be booked or refunded automatically.' },
+        { error: "We couldn't confirm your payment yet. Please don't pay again: it will appear once it's confirmed. If it doesn't, contact the center." },
         { status: 503 },
       );
     }

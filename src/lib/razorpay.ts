@@ -91,11 +91,8 @@ export async function getCenterWebhookSecret(centerId: string): Promise<string |
   return center?.razorpayWebhookSecret || null;
 }
 
-/**
- * A cached Razorpay SDK client for the center's own account. Throws
- * `RazorpayNotConfiguredError` when the center has no keys of its own.
- */
-export async function getRazorpayInstanceForCenter(centerId: string): Promise<Razorpay> {
+/** The center's own SDK client plus its key id, from a single read of the center row. */
+async function clientForCenter(centerId: string): Promise<{ client: Razorpay; keyId: string }> {
   const center = await loadCenterRazorpay(centerId);
   const creds = center ? credentialsOf(center) : null;
   if (!creds) throw new RazorpayNotConfiguredError(centerId, center?.name);
@@ -107,7 +104,15 @@ export async function getRazorpayInstanceForCenter(centerId: string): Promise<Ra
     instance = new Razorpay({ key_id: creds.keyId, key_secret: creds.keySecret });
     instanceCache.set(cacheKey, instance);
   }
-  return instance;
+  return { client: instance, keyId: creds.keyId };
+}
+
+/**
+ * A cached Razorpay SDK client for the center's own account. Throws
+ * `RazorpayNotConfiguredError` when the center has no keys of its own.
+ */
+export async function getRazorpayInstanceForCenter(centerId: string): Promise<Razorpay> {
+  return (await clientForCenter(centerId)).client;
 }
 
 // ─── Feature flags (unchanged) ──────────────────────────────────────
@@ -151,7 +156,9 @@ export async function isPackagePaymentRequired(centerId: string | null = null): 
 // ─── Order / signature / refund — per-center ────────────────────────
 
 /**
- * Create a Razorpay order using the center's Razorpay account.
+ * Create a Razorpay order on the center's own account. Returns the order
+ * with the key id of the account that created it, read together, so the
+ * checkout always opens against the account that owns the order.
  *
  * @param params.centerId  Center the order belongs to (required).
  * @param params.amount    Amount in rupees.
@@ -163,11 +170,11 @@ export async function createRazorpayOrder(params: {
   receipt: string;
   notes?: Record<string, string>;
 }) {
-  const razorpay = await getRazorpayInstanceForCenter(params.centerId);
+  const { client: razorpay, keyId } = await clientForCenter(params.centerId);
   const amountInPaise = Math.round(params.amount * 100);
 
-  // Always include centerId in notes so the webhook handler can route
-  // even if the local Payment row hasn't been written yet.
+  // centerId in the notes is for people reading the Razorpay dashboard;
+  // the webhook finds the center through the Payment row, not the notes.
   const notes = { ...(params.notes || {}), centerId: params.centerId };
 
   const order = await razorpay.orders.create({
@@ -177,7 +184,7 @@ export async function createRazorpayOrder(params: {
     notes,
   });
 
-  return order;
+  return { order, keyId };
 }
 
 /**

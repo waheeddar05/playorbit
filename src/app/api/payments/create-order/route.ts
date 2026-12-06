@@ -66,11 +66,11 @@ export async function POST(req: NextRequest) {
     };
 
     // The order is charged to the cookie's center. If the page was built for
-    // a different center (switched in another tab), charging here would send
-    // the money to the wrong center's account.
+    // a different center (switched in another tab, or the center was turned
+    // off since), charging here would send the money to the wrong account.
     if (centerId && centerId !== center.id) {
       return NextResponse.json(
-        { error: 'You switched to a different center in another tab. Reload this page and try again.' },
+        { error: 'Your center changed since this page loaded. Reload the page and try again.' },
         { status: 409 },
       );
     }
@@ -123,7 +123,7 @@ export async function POST(req: NextRequest) {
     const receipt = `rcpt_${type === 'PACKAGE_PURCHASE' ? 'pkg' : 'slot'}_${Date.now()}`;
 
     // Create Razorpay order against the center's Razorpay account.
-    const razorpayOrder = await createRazorpayOrder({
+    const { order: razorpayOrder, keyId } = await createRazorpayOrder({
       centerId: center.id,
       amount,
       receipt,
@@ -148,10 +148,10 @@ export async function POST(req: NextRequest) {
         razorpayOrderId: razorpayOrder.id,
         bookingIds: [],
         userPackageId: null,
-        // Client metadata first: completion reads packageId, walletDeduction
-        // and bookingPayload from here, so the checked values must win.
+        // Client metadata is never stored here. Completion and recovery read
+        // packageId, walletDeduction, bookingPayload and recovery from this
+        // field, so it holds only values the server set or checked.
         metadata: {
-          ...metadata,
           receipt,
           packageId: packageId || null,
           slots: slots || null,
@@ -166,7 +166,7 @@ export async function POST(req: NextRequest) {
       paymentId: payment.id,
       amount: razorpayOrder.amount, // in paise
       currency: razorpayOrder.currency,
-      keyId: creds.keyId,
+      keyId,
       // Center identity for the Razorpay Checkout modal. Without this the
       // client falls back to a hardcoded merchant name, so a Toplay (or any
       // non-ABCA) booking would display "ABCA Cricket Academy" even though

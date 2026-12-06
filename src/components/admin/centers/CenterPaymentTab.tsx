@@ -108,6 +108,14 @@ export function CenterPaymentTab({
         />
       </Field>
 
+      {keyId && !webhookSecret && (
+        <Banner kind="error">
+          Add the webhook secret as well. Without it PlayOrbit rejects this center&apos;s Razorpay
+          webhooks, so a payment the app couldn&apos;t confirm (say the player closed it right after
+          paying) stays unbooked for longer, and Razorpay switches off a webhook that keeps failing.
+        </Banner>
+      )}
+
       {msg && <Banner kind={msg.kind}>{msg.text}</Banner>}
 
       <div className="flex justify-end">

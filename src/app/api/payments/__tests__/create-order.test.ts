@@ -95,7 +95,7 @@ describe('POST /api/payments/create-order', () => {
     expect(paymentCreate).not.toHaveBeenCalled();
   });
 
-  it('never lets client metadata override the checked package, wallet or booking payload', async () => {
+  it('never stores client metadata on the payment, so it cannot plant a package, wallet or booking payload', async () => {
     centerFindUnique.mockResolvedValue({
       id: 'ctr_abca', name: 'ABCA, Kharadi',
       razorpayKeyId: 'rzp_live_abca', razorpayKeySecret: 'abca_secret', razorpayWebhookSecret: null,
@@ -106,14 +106,27 @@ describe('POST /api/payments/create-order', () => {
       req({
         ...packageBody,
         centerId: 'ctr_abca',
-        metadata: { packageId: 'pkg_expensive_elsewhere', walletDeduction: '5000', note: 'kept' },
+        metadata: {
+          packageId: 'pkg_expensive_elsewhere',
+          walletDeduction: '5000',
+          bookingPayload: '[{"forged":true}]',
+          recovery: 'forged',
+          note: 'kept in the Razorpay notes only',
+        },
       }),
     );
 
     expect(res.status).toBe(200);
-    const data = paymentCreate.mock.calls[0][0].data;
-    expect(data.metadata).toMatchObject({ packageId: 'pkg_1', walletDeduction: 0, note: 'kept' });
-    expect(ordersCreate.mock.calls[0][0].notes).toMatchObject({ packageId: 'pkg_1', centerId: 'ctr_abca' });
+    const stored = paymentCreate.mock.calls[0][0].data.metadata;
+    expect(stored).toMatchObject({ packageId: 'pkg_1', walletDeduction: 0 });
+    expect(stored).not.toHaveProperty('bookingPayload');
+    expect(stored).not.toHaveProperty('recovery');
+    expect(stored).not.toHaveProperty('note');
+    expect(ordersCreate.mock.calls[0][0].notes).toMatchObject({
+      packageId: 'pkg_1',
+      centerId: 'ctr_abca',
+      note: 'kept in the Razorpay notes only',
+    });
   });
 
   it("creates the order on the center's own account and returns its key id", async () => {
