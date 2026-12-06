@@ -12,7 +12,9 @@ import { isPolicyEnabled } from './policy';
  * Razorpay account. Centers without configured keys fall back to the
  * platform-wide env vars (`RAZORPAY_KEY_ID` / `RAZORPAY_KEY_SECRET` /
  * `RAZORPAY_WEBHOOK_SECRET`) — preserving the original single-center
- * behaviour for ABCA until it's flipped over.
+ * behaviour for ABCA until it's flipped over. A center's own
+ * `razorpayWebhookSecret` still wins over `RAZORPAY_WEBHOOK_SECRET` on
+ * the env fallback, so such a center can own its dashboard webhook.
  *
  * The instance cache is keyed by `centerId` so we don't re-construct
  * SDK clients per request. The env-fallback client is cached under
@@ -76,7 +78,15 @@ export async function getCenterRazorpayCredentials(
     };
   }
 
-  return envCredentials(center.id, center.name);
+  // A center can take payments on the platform (env) keys and still own
+  // the webhook in its Razorpay dashboard. ABCA is one: its account is the
+  // env account, and its webhook secret lives on the center row so it can
+  // be set or rotated from Admin → Centers → Payment without a redeploy.
+  const env = envCredentials(center.id, center.name);
+  if (env && center.razorpayWebhookSecret) {
+    return { ...env, webhookSecret: center.razorpayWebhookSecret };
+  }
+  return env;
 }
 
 /**

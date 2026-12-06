@@ -32,10 +32,15 @@ export const maxDuration = 60;
  * configured webhook secret (single-center installs, or centers still on
  * the platform-wide account).
  *
- * Setup in EACH center's Razorpay Dashboard → Settings → Webhooks:
- *   URL:    https://<your-domain>/api/webhooks/razorpay
- *   Secret: matches Center.razorpayWebhookSecret (or RAZORPAY_WEBHOOK_SECRET env)
- *   Events: payment.captured
+ * Setup in EACH center's Razorpay Dashboard → Account & Settings → Webhooks:
+ *   URL:    https://www.playorbit.in/api/webhooks/razorpay
+ *           Use the www host. The bare domain answers with a 307 redirect,
+ *           which Razorpay counts as a failed delivery; after a day of
+ *           failures it disables the webhook (ABCA's sat disabled from April
+ *           to December 2026 for exactly this reason).
+ *   Secret: matches Center.razorpayWebhookSecret, which applies even when
+ *           the center runs on the env keys (else RAZORPAY_WEBHOOK_SECRET env)
+ *   Events: payment.captured (other events are acknowledged and ignored)
  */
 export async function POST(req: NextRequest) {
   // Payment id whose fulfilment lease this request holds, if any. The

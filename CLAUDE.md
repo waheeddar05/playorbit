@@ -225,7 +225,9 @@ The `User.isSuperAdmin` boolean column is the source of truth. Super admins bypa
 - API routes: `/api/admin/centers`, `/api/admin/centers/[id]`, `/api/admin/centers/[id]/{machines,resources,members,policies}`, `/api/admin/machine-types`
 
 ### Center switcher (admin sidebar)
-`src/components/admin/CenterSwitcher.tsx` shows the active center and lets admins/super-admins switch via `POST /api/centers/select`, which sets the `selectedCenterId` cookie and reloads. Hidden when the user has only one center option.
+`src/components/admin/CenterSwitcher.tsx` (desktop sidebar, and `compact` in the phone header) shows the active center and lets the user switch via `POST /api/centers/select`, which sets the `selectedCenterId` cookie and remounts the app. Its list comes from `/api/centers/me?audience=admin`: the centers where the user holds an ADMIN or MODERATOR membership, or every active center for a super admin.
+
+It always names the center the panel is actually on (the cookie's center), even when that center isn't in the list. It never shows another center in its place: it used to fall back to the first listed center, so an admin who opened the panel on a center they don't run (Rahul on a new center, Dec 2026) read "TopPlay" while every request went to the other center. Such a center is shown amber with **No admin access**, and the dropdown offers the user's own centers. Its name comes from the user-side center context, or from `currentCenter` in the `/api/centers/me` payload (a super admin's inactive center is in neither list, and shows as Inactive). The switcher is hidden only when the user runs no centers, or runs exactly one and is on it.
 
 ### User-side center experience (phase 4)
 - `CenterProvider` in `src/lib/center-context.tsx` is mounted via `Providers.tsx`. Any user-app component can call `useCenter()` to read `{ centers, currentCenter, switchTo, refresh }`.
@@ -463,7 +465,7 @@ Every signed-in user can open their profile from the Navbar's profile icon (desk
 
 ### Per-center Razorpay (phase 6)
 
-Each `Center` row may store its own `razorpayKeyId`, `razorpayKeySecret`, and `razorpayWebhookSecret`. When set, every Razorpay operation for that center routes to its own merchant account; centers without keys fall back to the env (`RAZORPAY_KEY_ID` / `RAZORPAY_KEY_SECRET` / `RAZORPAY_WEBHOOK_SECRET`).
+Each `Center` row may store its own `razorpayKeyId`, `razorpayKeySecret`, and `razorpayWebhookSecret`. When set, every Razorpay operation for that center routes to its own merchant account; centers without keys fall back to the env (`RAZORPAY_KEY_ID` / `RAZORPAY_KEY_SECRET` / `RAZORPAY_WEBHOOK_SECRET`). A center's own `razorpayWebhookSecret` applies even on the env keys: ABCA takes payments on the env account but verifies its webhook with the secret on its center row.
 
 **Helpers in `src/lib/razorpay.ts`**:
 - `getCenterRazorpayCredentials(centerId)` — returns `{ keyId, keySecret, webhookSecret, fromEnvFallback }` or null.
@@ -477,7 +479,7 @@ Each `Center` row may store its own `razorpayKeyId`, `razorpayKeySecret`, and `r
 
 The legacy `getRazorpayInstance()` and `verifyPaymentSignature(...)` are deprecated env-only shims kept for any unmigrated callers.
 
-**Webhook routing** (`/api/webhooks/razorpay`): all centers point their dashboards at the same URL. The handler reads the body, looks up the local `Payment` row by `razorpayOrderId` to identify the center, then verifies the signature with that center's webhook secret (env fallback if unset). Without a valid signature the request is rejected; without a matching Payment row the webhook returns `no_record` (200 OK so Razorpay doesn't retry).
+**Webhook routing** (`/api/webhooks/razorpay`): all centers point their dashboards at the same URL. The handler reads the body, looks up the local `Payment` row by `razorpayOrderId` to identify the center, then verifies the signature with that center's webhook secret (env fallback if unset). Without a valid signature the request is rejected; without a matching Payment row the webhook returns `no_record` (200 OK so Razorpay doesn't retry). Point every dashboard at `https://www.playorbit.in/api/webhooks/razorpay`, with www: the bare domain answers 307, Razorpay counts a redirect as a failed delivery, and it disables a webhook after a day of failures. The handler acts on `payment.captured` only. Refunds never go through the webhook: they are API calls paid out of the account balance.
 
 **Client init** (`/api/payments/config`): returns `razorpayKeyId` resolved from the user's current center, with env fallback. The client uses this to bootstrap Razorpay Checkout against the right merchant account.
 
