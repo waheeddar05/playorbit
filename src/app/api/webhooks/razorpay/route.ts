@@ -4,7 +4,7 @@ import {
   executeResourceBooking,
   ResourceBookingBodySchema,
 } from '@/app/api/slots/book-resource/route';
-import { getCenterRazorpayCredentials, verifyWebhookSignatureWithSecret } from '@/lib/razorpay';
+import { getCenterWebhookSecret, verifyWebhookSignatureWithSecret } from '@/lib/razorpay';
 import { completePackagePurchase } from '@/lib/package-purchase';
 import {
   claimCaptureAndBooking,
@@ -23,19 +23,27 @@ export const maxDuration = 60;
 /**
  * POST /api/webhooks/razorpay
  *
- * Multi-center webhook handler.
+ * Multi-center webhook handler. Every center's Razorpay account posts here.
+ * The handler finds the originating center from order_id → Payment row →
+ * centerId, then verifies the signature with that center's own
+ * `razorpayWebhookSecret`. There is no platform fallback secret: an event is
+ * trusted only when the secret of the center that owns the payment verifies
+ * it.
  *
- * Multiple Razorpay accounts (one per center) all POST here. We identify
- * the originating center from the order_id → Payment row → centerId, then
- * verify the signature with that center's webhook secret. The env
- * `RAZORPAY_WEBHOOK_SECRET` is used as a fallback for centers without a
- * configured webhook secret (single-center installs, or centers still on
- * the platform-wide account).
+ * Events PlayOrbit has nothing to do with are acknowledged with 200 and no
+ * action: events with no order, or orders PlayOrbit didn't create (payment
+ * links, QR codes, other apps on the same account). Razorpay retries a
+ * non-2xx delivery and, after a day of failures, disables the webhook.
  *
- * Setup in EACH center's Razorpay Dashboard → Settings → Webhooks:
- *   URL:    https://<your-domain>/api/webhooks/razorpay
- *   Secret: matches Center.razorpayWebhookSecret (or RAZORPAY_WEBHOOK_SECRET env)
- *   Events: payment.captured
+ * Setup in EACH center's Razorpay Dashboard → Account & Settings → Webhooks:
+ *   URL:    https://www.playorbit.in/api/webhooks/razorpay
+ *           Use the www host. The bare domain answers with a 307 redirect,
+ *           which Razorpay counts as a failed delivery; after a day of
+ *           failures it disables the webhook (ABCA's sat disabled from April
+ *           to December 2026 for exactly this reason).
+ *   Secret: the same value as Center.razorpayWebhookSecret
+ *           (Admin → Centers → <center> → Payment)
+ *   Events: payment.captured (other events are acknowledged and ignored)
  */
 export async function POST(req: NextRequest) {
   // Payment id whose fulfilment lease this request holds, if any. The
@@ -66,32 +74,34 @@ export async function POST(req: NextRequest) {
     const razorpayOrderId = razorpayPayment?.order_id as string | undefined;
     const razorpayPaymentId = razorpayPayment?.id as string | undefined;
 
+    // No order means PlayOrbit didn't start this payment (QR code,
+    // Razorpay.me link…). Nothing to do, so acknowledge without verifying.
     if (!razorpayOrderId) {
-      return NextResponse.json({ error: 'Missing order_id' }, { status: 400 });
+      return NextResponse.json({ status: 'ignored', reason: 'no_order' });
     }
 
-    // Identify the center via the local Payment row. If unknown, we'll
-    // fall back to env credentials (single-center installs).
+    // Identify the center through the local Payment row. An order PlayOrbit
+    // didn't create gets no action, so it needs no verification either.
     const payment = await prisma.payment.findFirst({
       where: { razorpayOrderId },
     });
-
-    let webhookSecret: string | null = null;
-    if (payment) {
-      const creds = await getCenterRazorpayCredentials(payment.centerId);
-      webhookSecret = creds?.webhookSecret ?? null;
+    if (!payment) {
+      console.warn(`[RazorpayWebhook] No payment record for order ${razorpayOrderId} — ignoring`);
+      return NextResponse.json({ status: 'no_record' });
     }
-    if (!webhookSecret) webhookSecret = process.env.RAZORPAY_WEBHOOK_SECRET || null;
 
+    // The trust boundary: only the owning center's own secret may verify.
+    const webhookSecret = await getCenterWebhookSecret(payment.centerId);
     if (!webhookSecret) {
-      console.error('[RazorpayWebhook] No webhook secret configured (center or env)');
-      return NextResponse.json({ error: 'Webhook not configured' }, { status: 500 });
+      console.error(
+        `[RazorpayWebhook] Center ${payment.centerId} has no webhook secret; cannot verify order ${razorpayOrderId}`,
+      );
+      return NextResponse.json({ error: 'Webhook not configured for this center' }, { status: 500 });
     }
 
-    // The actual trust boundary — verify with the resolved secret.
     if (!verifyWebhookSignatureWithSecret({ body: rawBody, signature, webhookSecret })) {
       console.error(
-        `[RazorpayWebhook] Invalid signature (center=${payment?.centerId ?? 'env'}, order=${razorpayOrderId})`,
+        `[RazorpayWebhook] Invalid signature (center=${payment.centerId}, order=${razorpayOrderId})`,
       );
       return NextResponse.json({ error: 'Invalid signature' }, { status: 400 });
     }
@@ -105,13 +115,8 @@ export async function POST(req: NextRequest) {
     }
 
     console.log(
-      `[RazorpayWebhook] payment.captured: order=${razorpayOrderId} payment=${razorpayPaymentId} center=${payment?.centerId ?? 'unknown'}`,
+      `[RazorpayWebhook] payment.captured: order=${razorpayOrderId} payment=${razorpayPaymentId} center=${payment.centerId}`,
     );
-
-    if (!payment) {
-      console.warn(`[RazorpayWebhook] No payment record found for order ${razorpayOrderId}`);
-      return NextResponse.json({ status: 'no_record' });
-    }
 
     // If already processed (CAPTURED with bookings, or REFUNDED), skip
     if (payment.status === 'CAPTURED' && payment.bookingIds.length > 0) {

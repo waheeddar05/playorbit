@@ -163,8 +163,11 @@ export default function AdminLayout({
       <div className="fixed inset-0 -z-10 bg-[radial-gradient(ellipse_at_top,rgba(56,189,248,0.04),transparent_60%)]"></div>
       <div className="fixed inset-0 -z-10 bg-[radial-gradient(ellipse_at_bottom_right,rgba(139,92,246,0.03),transparent_60%)]"></div>
 
-      {/* Mobile: Compact header */}
-      <div className="md:hidden flex items-center justify-between px-4 py-2 bg-[#0b1726]/80 backdrop-blur-xl border-b border-white/[0.06]">
+      {/* Mobile: Compact header. `relative z-40` keeps the center switcher's
+          menu above the page: backdrop-blur makes this header its own
+          stacking context, and without a z-index the page content after it
+          painted over the open menu. */}
+      <div className="md:hidden relative z-40 flex items-center justify-between px-4 py-2 bg-[#0b1726]/80 backdrop-blur-xl border-b border-white/[0.06]">
         <div className="flex items-center gap-2 min-w-0">
           <div className="w-6 h-6 rounded-lg bg-gradient-to-br from-accent/20 to-purple-500/20 flex items-center justify-center flex-shrink-0">
             <Zap className="w-3 h-3 text-accent" />

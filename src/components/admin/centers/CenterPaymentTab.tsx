@@ -67,8 +67,9 @@ export function CenterPaymentTab({
   return (
     <form onSubmit={save} className="space-y-5">
       <Banner kind="info">
-        Per-center Razorpay credentials. When set, payments at this center route to this account.
-        When blank, the platform falls back to <code>RAZORPAY_KEY_ID</code> / <code>RAZORPAY_KEY_SECRET</code> from env.
+        This center&apos;s own Razorpay account. Every payment, refund and webhook here uses these keys,
+        and there is no platform fallback: while the key id or key secret is blank, this center
+        can&apos;t take online payments.
       </Banner>
 
       <div className="rounded-xl border border-amber-500/20 bg-amber-500/5 p-3 flex items-start gap-2 text-amber-200/90 text-xs">
@@ -94,7 +95,10 @@ export function CenterPaymentTab({
         />
       </Field>
 
-      <Field label="Razorpay Webhook Secret" help="Used to verify incoming webhook signatures.">
+      <Field
+        label="Razorpay Webhook Secret"
+        help="Verifies this center's incoming webhooks. In Razorpay, point the webhook at https://www.playorbit.in/api/webhooks/razorpay (with www: the bare domain redirects, and Razorpay disables a webhook that keeps failing)."
+      >
         <TextInput
           type="text"
           value={webhookSecret}
@@ -103,6 +107,14 @@ export function CenterPaymentTab({
           placeholder="(unchanged)"
         />
       </Field>
+
+      {keyId && !webhookSecret && (
+        <Banner kind="error">
+          Add the webhook secret as well. Without it PlayOrbit rejects this center&apos;s Razorpay
+          webhooks, so a payment the app couldn&apos;t confirm (say the player closed it right after
+          paying) stays unbooked for longer, and Razorpay switches off a webhook that keeps failing.
+        </Banner>
+      )}
 
       {msg && <Banner kind={msg.kind}>{msg.text}</Banner>}
 

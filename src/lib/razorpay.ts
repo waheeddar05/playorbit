@@ -4,19 +4,21 @@ import { prisma } from './prisma';
 import { isPolicyEnabled } from './policy';
 
 /**
- * Razorpay integration — per-center accounts (phase 6).
+ * Razorpay integration: every center uses its own account, with no fallback.
  *
- * Each `Center` row may store its own `razorpayKeyId`, `razorpayKeySecret`
- * and `razorpayWebhookSecret`. When a center has those configured, every
- * order/refund/signature operation for that center routes to its own
- * Razorpay account. Centers without configured keys fall back to the
- * platform-wide env vars (`RAZORPAY_KEY_ID` / `RAZORPAY_KEY_SECRET` /
- * `RAZORPAY_WEBHOOK_SECRET`) — preserving the original single-center
- * behaviour for ABCA until it's flipped over.
+ * Each Razorpay operation uses the keys stored on the center the money
+ * belongs to: `Center.razorpayKeyId`, `razorpayKeySecret` and
+ * `razorpayWebhookSecret`. That covers orders, the checkout key, payment
+ * signatures, webhooks, refunds and payment lookups.
  *
- * The instance cache is keyed by `centerId` so we don't re-construct
- * SDK clients per request. The env-fallback client is cached under
- * the special key `__env__`.
+ * There is deliberately no platform-wide fallback, and no RAZORPAY_* env
+ * var is read anywhere. A center without its own keys cannot take online
+ * payments. Without this, a misconfigured center would silently collect
+ * money into another center's account; now it fails loudly instead.
+ *
+ * SDK clients are cached by key id plus a hash of the secret, so keys
+ * rotated in Admin → Centers → Payment apply on the next request, not
+ * after a cold start.
  */
 
 interface CenterCredentials {
@@ -25,35 +27,23 @@ interface CenterCredentials {
   keyId: string;
   keySecret: string;
   webhookSecret: string | null;
-  /** True if these came from the env fallback (no per-center keys set). */
-  fromEnvFallback: boolean;
 }
 
-const ENV_FALLBACK_KEY = '__env__';
+/** A center has no Razorpay keys of its own, so it cannot take online payments. */
+export class RazorpayNotConfiguredError extends Error {
+  readonly centerId: string;
+
+  constructor(centerId: string, centerName?: string | null) {
+    super(`Online payments are not set up for ${centerName || `center ${centerId}`}.`);
+    this.name = 'RazorpayNotConfiguredError';
+    this.centerId = centerId;
+  }
+}
+
 const instanceCache = new Map<string, Razorpay>();
 
-function envCredentials(centerId: string, centerName: string): CenterCredentials | null {
-  const keyId = process.env.RAZORPAY_KEY_ID;
-  const keySecret = process.env.RAZORPAY_KEY_SECRET;
-  if (!keyId || !keySecret) return null;
-  return {
-    centerId,
-    centerName,
-    keyId,
-    keySecret,
-    webhookSecret: process.env.RAZORPAY_WEBHOOK_SECRET || null,
-    fromEnvFallback: true,
-  };
-}
-
-/**
- * Resolve the credentials to use for the given center.
- * Returns null if neither the center nor env has both keyId and secret.
- */
-export async function getCenterRazorpayCredentials(
-  centerId: string,
-): Promise<CenterCredentials | null> {
-  const center = await prisma.center.findUnique({
+async function loadCenterRazorpay(centerId: string) {
+  return prisma.center.findUnique({
     where: { id: centerId },
     select: {
       id: true,
@@ -63,63 +53,66 @@ export async function getCenterRazorpayCredentials(
       razorpayWebhookSecret: true,
     },
   });
-  if (!center) return null;
+}
 
-  if (center.razorpayKeyId && center.razorpayKeySecret) {
-    return {
-      centerId: center.id,
-      centerName: center.name,
-      keyId: center.razorpayKeyId,
-      keySecret: center.razorpayKeySecret,
-      webhookSecret: center.razorpayWebhookSecret || null,
-      fromEnvFallback: false,
-    };
-  }
-
-  return envCredentials(center.id, center.name);
+function credentialsOf(
+  center: NonNullable<Awaited<ReturnType<typeof loadCenterRazorpay>>>,
+): CenterCredentials | null {
+  if (!center.razorpayKeyId || !center.razorpayKeySecret) return null;
+  return {
+    centerId: center.id,
+    centerName: center.name,
+    keyId: center.razorpayKeyId,
+    keySecret: center.razorpayKeySecret,
+    webhookSecret: center.razorpayWebhookSecret || null,
+  };
 }
 
 /**
- * Get a cached Razorpay SDK client for the given center.
- * Throws if neither center nor env has credentials.
+ * The center's own Razorpay credentials, or null when the center doesn't
+ * exist or lacks a key id or key secret. Never substitutes another account.
  */
-export async function getRazorpayInstanceForCenter(centerId: string): Promise<Razorpay> {
-  const creds = await getCenterRazorpayCredentials(centerId);
-  if (!creds) {
-    throw new Error(
-      `Razorpay credentials not configured for center ${centerId} and no RAZORPAY_KEY_ID/RAZORPAY_KEY_SECRET env fallback set.`,
-    );
-  }
-  const cacheKey = creds.fromEnvFallback ? ENV_FALLBACK_KEY : creds.centerId;
+export async function getCenterRazorpayCredentials(
+  centerId: string,
+): Promise<CenterCredentials | null> {
+  const center = await loadCenterRazorpay(centerId);
+  return center ? credentialsOf(center) : null;
+}
+
+/**
+ * The center's own webhook secret, or null. Read on its own, apart from
+ * the keys: verifying a webhook needs only this secret.
+ */
+export async function getCenterWebhookSecret(centerId: string): Promise<string | null> {
+  const center = await prisma.center.findUnique({
+    where: { id: centerId },
+    select: { razorpayWebhookSecret: true },
+  });
+  return center?.razorpayWebhookSecret || null;
+}
+
+/** The center's own SDK client plus its key id, from a single read of the center row. */
+async function clientForCenter(centerId: string): Promise<{ client: Razorpay; keyId: string }> {
+  const center = await loadCenterRazorpay(centerId);
+  const creds = center ? credentialsOf(center) : null;
+  if (!creds) throw new RazorpayNotConfiguredError(centerId, center?.name);
+
+  const secretTag = crypto.createHash('sha256').update(creds.keySecret).digest('hex').slice(0, 16);
+  const cacheKey = `${creds.keyId}:${secretTag}`;
   let instance = instanceCache.get(cacheKey);
   if (!instance) {
     instance = new Razorpay({ key_id: creds.keyId, key_secret: creds.keySecret });
     instanceCache.set(cacheKey, instance);
   }
-  return instance;
+  return { client: instance, keyId: creds.keyId };
 }
 
 /**
- * Legacy singleton — kept for any caller that hasn't been migrated to
- * the per-center API yet. Reads only env vars. New code should call
- * `getRazorpayInstanceForCenter(centerId)` instead.
- *
- * @deprecated Use `getRazorpayInstanceForCenter(centerId)`.
+ * A cached Razorpay SDK client for the center's own account. Throws
+ * `RazorpayNotConfiguredError` when the center has no keys of its own.
  */
-export function getRazorpayInstance(): Razorpay {
-  const keyId = process.env.RAZORPAY_KEY_ID;
-  const keySecret = process.env.RAZORPAY_KEY_SECRET;
-
-  if (!keyId || !keySecret) {
-    throw new Error('Razorpay credentials not configured. Set RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET in .env');
-  }
-
-  let instance = instanceCache.get(ENV_FALLBACK_KEY);
-  if (!instance) {
-    instance = new Razorpay({ key_id: keyId, key_secret: keySecret });
-    instanceCache.set(ENV_FALLBACK_KEY, instance);
-  }
-  return instance;
+export async function getRazorpayInstanceForCenter(centerId: string): Promise<Razorpay> {
+  return (await clientForCenter(centerId)).client;
 }
 
 // ─── Feature flags (unchanged) ──────────────────────────────────────
@@ -130,11 +123,9 @@ export function getRazorpayInstance(): Razorpay {
  * accurate resolution — calling without it falls back to global only.
  */
 export async function isPaymentEnabled(centerId: string | null = null): Promise<boolean> {
-  try {
-    return await isPolicyEnabled('PAYMENT_GATEWAY_ENABLED', centerId);
-  } catch {
-    return false;
-  }
+  // Errors propagate on purpose (all three flags): reading a failed lookup
+  // as "payment not required" would hand out bookings and packages free.
+  return isPolicyEnabled('PAYMENT_GATEWAY_ENABLED', centerId);
 }
 
 /**
@@ -142,28 +133,22 @@ export async function isPaymentEnabled(centerId: string | null = null): Promise<
  * standard policy cascade.
  */
 export async function isSlotPaymentRequired(centerId: string | null = null): Promise<boolean> {
-  try {
-    return await isPolicyEnabled('SLOT_PAYMENT_REQUIRED', centerId);
-  } catch {
-    return false;
-  }
+  return isPolicyEnabled('SLOT_PAYMENT_REQUIRED', centerId);
 }
 
 /**
  * Check if payment is required for package purchases.
  */
 export async function isPackagePaymentRequired(centerId: string | null = null): Promise<boolean> {
-  try {
-    return await isPolicyEnabled('PACKAGE_PAYMENT_REQUIRED', centerId);
-  } catch {
-    return false;
-  }
+  return isPolicyEnabled('PACKAGE_PAYMENT_REQUIRED', centerId);
 }
 
 // ─── Order / signature / refund — per-center ────────────────────────
 
 /**
- * Create a Razorpay order using the center's Razorpay account.
+ * Create a Razorpay order on the center's own account. Returns the order
+ * with the key id of the account that created it, read together, so the
+ * checkout always opens against the account that owns the order.
  *
  * @param params.centerId  Center the order belongs to (required).
  * @param params.amount    Amount in rupees.
@@ -175,11 +160,11 @@ export async function createRazorpayOrder(params: {
   receipt: string;
   notes?: Record<string, string>;
 }) {
-  const razorpay = await getRazorpayInstanceForCenter(params.centerId);
+  const { client: razorpay, keyId } = await clientForCenter(params.centerId);
   const amountInPaise = Math.round(params.amount * 100);
 
-  // Always include centerId in notes so the webhook handler can route
-  // even if the local Payment row hasn't been written yet.
+  // centerId in the notes is for people reading the Razorpay dashboard;
+  // the webhook finds the center through the Payment row, not the notes.
   const notes = { ...(params.notes || {}), centerId: params.centerId };
 
   const order = await razorpay.orders.create({
@@ -189,7 +174,7 @@ export async function createRazorpayOrder(params: {
     notes,
   });
 
-  return order;
+  return { order, keyId };
 }
 
 /**
@@ -216,8 +201,10 @@ export function verifyPaymentSignatureWithSecret(params: {
 }
 
 /**
- * Verify a payment signature for a center, looking up the credentials
- * automatically.
+ * Verify a payment signature with the center's own key secret. Throws
+ * `RazorpayNotConfiguredError` when the center has no keys: that's a
+ * configuration problem, not a bad signature, so the caller must leave the
+ * payment recoverable instead of marking it failed.
  */
 export async function verifyPaymentSignatureForCenter(params: {
   centerId: string;
@@ -226,7 +213,7 @@ export async function verifyPaymentSignatureForCenter(params: {
   signature: string;
 }): Promise<boolean> {
   const creds = await getCenterRazorpayCredentials(params.centerId);
-  if (!creds) return false;
+  if (!creds) throw new RazorpayNotConfiguredError(params.centerId);
   return verifyPaymentSignatureWithSecret({
     orderId: params.orderId,
     paymentId: params.paymentId,
@@ -250,21 +237,6 @@ export function verifyWebhookSignatureWithSecret(params: {
     .update(params.body)
     .digest('hex');
   return expected === params.signature;
-}
-
-/**
- * @deprecated Use `verifyPaymentSignatureForCenter` or
- * `verifyPaymentSignatureWithSecret`. Kept for any caller still on the
- * env-only path.
- */
-export function verifyPaymentSignature(params: {
-  orderId: string;
-  paymentId: string;
-  signature: string;
-}): boolean {
-  const keySecret = process.env.RAZORPAY_KEY_SECRET;
-  if (!keySecret) throw new Error('RAZORPAY_KEY_SECRET not configured');
-  return verifyPaymentSignatureWithSecret({ ...params, keySecret });
 }
 
 /**

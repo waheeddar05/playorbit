@@ -111,12 +111,6 @@ export const KIS_MARQUEE_PHOTOS: readonly KisPhoto[] = pick([
   'blade',
 ]);
 
-/**
- * One frame for thumbnail-sized slots (the booking-screen promo strip).
- * The single-bat shot on purpose: at 32px the group shots are mush.
- */
-export const KIS_PROMO_PHOTO: KisPhoto | undefined = pick(['blade'])[0];
-
 /** The short band used near the top of the landing page. */
 export const KIS_RIBBON_PHOTOS: readonly KisPhoto[] = pick(['snow', 'trio', 'gloves', 'logs', 'showroom']);
 

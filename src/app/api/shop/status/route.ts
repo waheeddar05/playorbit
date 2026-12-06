@@ -12,8 +12,8 @@ import {
 
 /**
  * GET /api/shop/status — the one light payload every store highlight
- * reads: the Navbar / BottomNav "Store" entry, the landing page's Gear Up
- * section, and the promo strip on /slots. Public (no session needed) and
+ * reads: the Navbar / BottomNav "Store" entry and the landing page's Gear Up
+ * section. Public (no session needed) and
  * the same for every visitor: the Cricket Store is one catalog for all of
  * PlayOrbit, not a center's.
  *

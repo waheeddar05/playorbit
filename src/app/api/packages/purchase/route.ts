@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { getAuthenticatedUser } from '@/lib/auth';
 import { debitWallet, isWalletEnabled, getWalletBalance } from '@/lib/wallet';
+import { isPaymentEnabled, isPackagePaymentRequired } from '@/lib/razorpay';
 
 // POST /api/packages/purchase - Purchase a package
 export async function POST(req: NextRequest) {
@@ -30,6 +31,36 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Package is not available' }, { status: 400 });
     }
 
+    // This route takes no online payment. Where the package's own center
+    // requires one, it may only finish a purchase the wallet pays in full;
+    // everything else goes through create-order and Razorpay. Without this
+    // check, any signed-in user could take a paid package for free, and so
+    // could the packages page when its payment settings failed to load.
+    const [gatewayOn, packagePaymentRequired] = await Promise.all([
+      isPaymentEnabled(pkg.centerId),
+      isPackagePaymentRequired(pkg.centerId),
+    ]);
+    const onlinePaymentRequired = gatewayOn && packagePaymentRequired;
+    if (onlinePaymentRequired) {
+      const walletOnly = paymentMethod === 'WALLET' && typeof walletDeduction === 'number';
+      if (!walletOnly) {
+        return NextResponse.json(
+          { error: 'This package has to be paid for online. Nothing was charged.', code: 'PAYMENT_REQUIRED' },
+          { status: 402 },
+        );
+      }
+      // The page sends the price it showed; a different amount means the
+      // price changed since (or a tampered request).
+      if (Math.round(walletDeduction * 100) !== Math.round(pkg.price * 100)) {
+        return NextResponse.json(
+          { error: "This package's price has changed. Reload the page and try again.", code: 'PRICE_MISMATCH' },
+          { status: 409 },
+        );
+      }
+    }
+    // Where online payment is required the wallet pays exactly the price.
+    const walletAmount: number = onlinePaymentRequired ? pkg.price : walletDeduction;
+
     // Users may buy the same package any number of times — each purchase is
     // a separate UserPackage with its own validity and session balance.
     const now = new Date();
@@ -52,8 +83,8 @@ export async function POST(req: NextRequest) {
     // Handle wallet payment if requested. Wallets are center-scoped, so
     // we use the package's own center (Package.centerId) — purchasing a
     // Toplay package debits a Toplay wallet, ABCA package debits ABCA.
-    if (paymentMethod === 'WALLET' && walletDeduction && walletDeduction > 0) {
-      console.log(`Processing wallet deduction: ${walletDeduction} for center ${pkg.centerId}`);
+    if (paymentMethod === 'WALLET' && walletAmount && walletAmount > 0) {
+      console.log(`Processing wallet deduction: ${walletAmount} for center ${pkg.centerId}`);
       try {
         const walletEnabled = await isWalletEnabled(pkg.centerId);
         if (!walletEnabled) {
@@ -64,8 +95,8 @@ export async function POST(req: NextRequest) {
         }
 
         const balance = await getWalletBalance(user.id, pkg.centerId);
-        if (balance < walletDeduction) {
-          console.log(`Insufficient wallet balance. Balance: ${balance}, Required: ${walletDeduction}`);
+        if (balance < walletAmount) {
+          console.log(`Insufficient wallet balance. Balance: ${balance}, Required: ${walletAmount}`);
           // Rollback
           await prisma.userPackage.delete({ where: { id: userPackage.id } });
           return NextResponse.json({ error: 'Insufficient wallet balance' }, { status: 400 });
@@ -74,7 +105,7 @@ export async function POST(req: NextRequest) {
         await debitWallet(
           user.id,
           pkg.centerId,
-          walletDeduction,
+          walletAmount,
           'DEBIT_BOOKING',
           `Package purchase: ${pkg.name}`,
           userPackage.id,

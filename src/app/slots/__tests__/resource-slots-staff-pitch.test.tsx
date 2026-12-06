@@ -34,7 +34,6 @@ vi.mock('@/lib/useRazorpay', () => ({
 }));
 vi.mock('@/lib/center-context', () => ({ useCenter: () => stable.center }));
 vi.mock('@/lib/current-user', () => ({ useCurrentUser: () => stable.user }));
-vi.mock('@/components/shop/MarketplacePromoBanner', () => ({ MarketplacePromoBanner: () => null }));
 vi.mock('@/components/ContactFooter', () => ({ ContactFooter: () => null }));
 
 import ResourceSlotsPage from '../ResourceSlotsPage';
