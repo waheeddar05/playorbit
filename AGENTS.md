@@ -212,7 +212,7 @@ Seat-based booking category for RESOURCE_BASED centers — no machine, ball type
 
 ### Per-center Razorpay (phase 6)
 
-Each `Center` row may store its own `razorpayKeyId`, `razorpayKeySecret`, and `razorpayWebhookSecret`. When set, every Razorpay operation for that center routes to its own merchant account; centers without keys fall back to the env (`RAZORPAY_KEY_ID` / `RAZORPAY_KEY_SECRET` / `RAZORPAY_WEBHOOK_SECRET`).
+Each `Center` row may store its own `razorpayKeyId`, `razorpayKeySecret`, and `razorpayWebhookSecret`. When set, every Razorpay operation for that center routes to its own merchant account; centers without keys fall back to the env (`RAZORPAY_KEY_ID` / `RAZORPAY_KEY_SECRET` / `RAZORPAY_WEBHOOK_SECRET`). A center's own `razorpayWebhookSecret` applies even on the env keys: ABCA takes payments on the env account but verifies its webhook with the secret on its center row.
 
 **Helpers in `src/lib/razorpay.ts`**:
 - `getCenterRazorpayCredentials(centerId)` — returns `{ keyId, keySecret, webhookSecret, fromEnvFallback }` or null.
@@ -226,7 +226,7 @@ Each `Center` row may store its own `razorpayKeyId`, `razorpayKeySecret`, and `r
 
 The legacy `getRazorpayInstance()` and `verifyPaymentSignature(...)` are deprecated env-only shims kept for any unmigrated callers.
 
-**Webhook routing** (`/api/webhooks/razorpay`): all centers point their dashboards at the same URL. The handler reads the body, looks up the local `Payment` row by `razorpayOrderId` to identify the center, then verifies the signature with that center's webhook secret (env fallback if unset). Without a valid signature the request is rejected; without a matching Payment row the webhook returns `no_record` (200 OK so Razorpay doesn't retry).
+**Webhook routing** (`/api/webhooks/razorpay`): all centers point their dashboards at the same URL. The handler reads the body, looks up the local `Payment` row by `razorpayOrderId` to identify the center, then verifies the signature with that center's webhook secret (env fallback if unset). Without a valid signature the request is rejected; without a matching Payment row the webhook returns `no_record` (200 OK so Razorpay doesn't retry). Point every dashboard at `https://www.playorbit.in/api/webhooks/razorpay`, with www: the bare domain answers 307, Razorpay counts a redirect as a failed delivery, and it disables a webhook after a day of failures. The handler acts on `payment.captured` only. Refunds never go through the webhook: they are API calls paid out of the account balance.
 
 **Client init** (`/api/payments/config`): returns `razorpayKeyId` resolved from the user's current center, with env fallback. The client uses this to bootstrap Razorpay Checkout against the right merchant account.
 
