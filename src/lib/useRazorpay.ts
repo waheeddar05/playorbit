@@ -8,6 +8,7 @@ import {
   fetchPaymentStatus,
   type PaymentStatus,
 } from './pending-payment';
+import { useCenter } from './center-context';
 
 interface KitRentalConfig {
   enabled: boolean;
@@ -116,6 +117,9 @@ export function usePaymentConfig() {
 }
 
 export function useRazorpay(options: UseRazorpayOptions = {}, paymentEnabled = true) {
+  // The center this page was built for. create-order refuses when the
+  // cookie has moved to another center since (a switch in another tab).
+  const { currentCenterId } = useCenter();
   const [processing, setProcessing] = useState(false);
   const [scriptLoaded, setScriptLoaded] = useState(false);
 
@@ -158,6 +162,7 @@ export function useRazorpay(options: UseRazorpayOptions = {}, paymentEnabled = t
             metadata: params.metadata,
             walletDeduction: params.walletDeduction,
             bookingPayload: params.bookingPayload,
+            centerId: currentCenterId,
           }),
         });
 
@@ -366,7 +371,7 @@ export function useRazorpay(options: UseRazorpayOptions = {}, paymentEnabled = t
         return null;
       }
     },
-    [scriptLoaded, options],
+    [scriptLoaded, options, currentCenterId],
   );
 
   return { initiatePayment, processing, scriptLoaded };

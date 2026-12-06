@@ -268,7 +268,8 @@ export async function processCancellationRefund(opts: {
   // routes that never refund.
   const { initiateRefund } = await import('@/lib/razorpay');
   const refund = await initiateRefund({
-    centerId: booking.centerId,
+    // The account that captured the money, which is where it must go back from.
+    centerId: payment.centerId,
     paymentId: payment.razorpayPaymentId,
     amount: remaining,
     notes: { bookingId: booking.id, cancelledBy: initiatedByName },

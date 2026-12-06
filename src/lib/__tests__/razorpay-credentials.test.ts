@@ -25,6 +25,7 @@ import {
   getCenterWebhookSecret,
   getRazorpayInstanceForCenter,
   RazorpayNotConfiguredError,
+  verifyPaymentSignatureForCenter,
 } from '../razorpay';
 
 function center(overrides: Record<string, string | null>) {
@@ -107,6 +108,16 @@ describe('per-center Razorpay credentials (no fallback)', () => {
     expect(err).toBeInstanceOf(RazorpayNotConfiguredError);
     expect(err.message).toBe('Online payments are not set up for Center X.');
     expect(sdkConstructed).not.toHaveBeenCalled();
+  });
+
+  it('treats a keyless center as not configured, not as a bad signature', async () => {
+    findUnique.mockResolvedValue(center({}));
+
+    const err = await verifyPaymentSignatureForCenter({
+      centerId: 'ctr_x', orderId: 'order_1', paymentId: 'pay_1', signature: 'sig',
+    }).catch((e) => e);
+
+    expect(err).toBeInstanceOf(RazorpayNotConfiguredError);
   });
 
   it("builds the client from the center's keys and picks up rotated keys at once", async () => {

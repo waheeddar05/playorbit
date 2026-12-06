@@ -204,8 +204,10 @@ export function verifyPaymentSignatureWithSecret(params: {
 }
 
 /**
- * Verify a payment signature for a center, looking up the credentials
- * automatically.
+ * Verify a payment signature with the center's own key secret. Throws
+ * `RazorpayNotConfiguredError` when the center has no keys: that's a
+ * configuration problem, not a bad signature, so the caller must leave the
+ * payment recoverable instead of marking it failed.
  */
 export async function verifyPaymentSignatureForCenter(params: {
   centerId: string;
@@ -214,7 +216,7 @@ export async function verifyPaymentSignatureForCenter(params: {
   signature: string;
 }): Promise<boolean> {
   const creds = await getCenterRazorpayCredentials(params.centerId);
-  if (!creds) return false;
+  if (!creds) throw new RazorpayNotConfiguredError(params.centerId);
   return verifyPaymentSignatureWithSecret({
     orderId: params.orderId,
     paymentId: params.paymentId,

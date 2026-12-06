@@ -53,7 +53,7 @@ export async function POST(req: NextRequest) {
     }
 
     const body = await req.json();
-    const { type, amount, packageId, slots, metadata, walletDeduction, bookingPayload } = body as {
+    const { type, amount, packageId, slots, metadata, walletDeduction, bookingPayload, centerId } = body as {
       type: 'SLOT_BOOKING' | 'PACKAGE_PURCHASE';
       amount: number;
       packageId?: string;
@@ -61,7 +61,19 @@ export async function POST(req: NextRequest) {
       metadata?: Record<string, string>;
       walletDeduction?: number;
       bookingPayload?: Record<string, unknown>[];
+      /** The center the page was showing; differs from the cookie after a switch in another tab. */
+      centerId?: string | null;
     };
+
+    // The order is charged to the cookie's center. If the page was built for
+    // a different center (switched in another tab), charging here would send
+    // the money to the wrong center's account.
+    if (centerId && centerId !== center.id) {
+      return NextResponse.json(
+        { error: 'You switched to a different center in another tab. Reload this page and try again.' },
+        { status: 409 },
+      );
+    }
 
     if (!type || !amount || amount <= 0) {
       return NextResponse.json({ error: 'Invalid payment type or amount' }, { status: 400 });
@@ -115,11 +127,12 @@ export async function POST(req: NextRequest) {
       centerId: center.id,
       amount,
       receipt,
+      // Client metadata first, so it can never override what was checked.
       notes: {
+        ...(metadata || {}),
         userId: user.id,
         type,
         ...(packageId ? { packageId } : {}),
-        ...(metadata || {}),
       },
     });
 
@@ -135,13 +148,15 @@ export async function POST(req: NextRequest) {
         razorpayOrderId: razorpayOrder.id,
         bookingIds: [],
         userPackageId: null,
+        // Client metadata first: completion reads packageId, walletDeduction
+        // and bookingPayload from here, so the checked values must win.
         metadata: {
+          ...metadata,
           receipt,
           packageId: packageId || null,
           slots: slots || null,
           walletDeduction: walletDeduction || 0,
           ...(bookingPayload ? { bookingPayload: bookingPayload as unknown as Prisma.InputJsonValue } : {}),
-          ...metadata,
         } as Prisma.InputJsonValue,
       },
     });

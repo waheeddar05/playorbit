@@ -114,9 +114,9 @@ export async function POST(req: NextRequest) {
       // Call Razorpay refund API first — if it fails, don't create DB records
       let razorpayRefund: any;
       try {
-        // Use the originating center's Razorpay account.
+        // Refund through the account that captured the money.
         razorpayRefund = await initiateRefund({
-          centerId: booking.centerId,
+          centerId: payment.centerId,
           paymentId: payment.razorpayPaymentId,
           amount: refundAmount,
           notes: {

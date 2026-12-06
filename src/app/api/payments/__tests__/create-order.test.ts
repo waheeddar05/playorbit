@@ -82,18 +82,52 @@ describe('POST /api/payments/create-order', () => {
     expect(paymentCreate).not.toHaveBeenCalled();
   });
 
-  it("creates the order on the center's own account and returns its key id", async () => {
+  it('refuses when the page was built for another center (switched in another tab)', async () => {
+    centerFindUnique.mockResolvedValue({
+      id: 'ctr_abca', name: 'ABCA, Kharadi',
+      razorpayKeyId: 'rzp_live_abca', razorpayKeySecret: 'abca_secret', razorpayWebhookSecret: null,
+    });
+
+    const res = await POST(req({ ...packageBody, centerId: 'ctr_topplay' }));
+
+    expect(res.status).toBe(409);
+    expect(ordersCreate).not.toHaveBeenCalled();
+    expect(paymentCreate).not.toHaveBeenCalled();
+  });
+
+  it('never lets client metadata override the checked package, wallet or booking payload', async () => {
     centerFindUnique.mockResolvedValue({
       id: 'ctr_abca', name: 'ABCA, Kharadi',
       razorpayKeyId: 'rzp_live_abca', razorpayKeySecret: 'abca_secret', razorpayWebhookSecret: null,
     });
     packageFindUnique.mockResolvedValue({ id: 'pkg_1', centerId: 'ctr_abca', isActive: true, price: 2000 });
 
+    const res = await POST(
+      req({
+        ...packageBody,
+        centerId: 'ctr_abca',
+        metadata: { packageId: 'pkg_expensive_elsewhere', walletDeduction: '5000', note: 'kept' },
+      }),
+    );
+
+    expect(res.status).toBe(200);
+    const data = paymentCreate.mock.calls[0][0].data;
+    expect(data.metadata).toMatchObject({ packageId: 'pkg_1', walletDeduction: 0, note: 'kept' });
+    expect(ordersCreate.mock.calls[0][0].notes).toMatchObject({ packageId: 'pkg_1', centerId: 'ctr_abca' });
+  });
+
+  it("creates the order on the center's own account and returns its key id", async () => {
+    centerFindUnique.mockResolvedValue({
+      id: 'ctr_abca', name: 'ABCA, Kharadi',
+      razorpayKeyId: 'rzp_live_abca_own', razorpayKeySecret: 'abca_own_secret', razorpayWebhookSecret: null,
+    });
+    packageFindUnique.mockResolvedValue({ id: 'pkg_1', centerId: 'ctr_abca', isActive: true, price: 2000 });
+
     const res = await POST(req(packageBody));
 
     expect(res.status).toBe(200);
-    expect(await res.json()).toMatchObject({ orderId: 'order_1', keyId: 'rzp_live_abca', paymentId: 'pmt_1' });
-    expect(sdkConstructed).toHaveBeenCalledWith({ key_id: 'rzp_live_abca', key_secret: 'abca_secret' });
+    expect(await res.json()).toMatchObject({ orderId: 'order_1', keyId: 'rzp_live_abca_own', paymentId: 'pmt_1' });
+    expect(sdkConstructed).toHaveBeenCalledWith({ key_id: 'rzp_live_abca_own', key_secret: 'abca_own_secret' });
     expect(paymentCreate).toHaveBeenCalledWith(
       expect.objectContaining({ data: expect.objectContaining({ centerId: 'ctr_abca', razorpayOrderId: 'order_1' }) }),
     );

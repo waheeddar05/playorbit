@@ -125,7 +125,7 @@ export default function CentersListPage() {
 
               <div className="mt-3 flex items-center gap-2 text-[10px] text-slate-500">
                 <span className={`w-2 h-2 rounded-full ${c.razorpayKeyId ? 'bg-emerald-400' : 'bg-amber-400'}`} />
-                Razorpay {c.razorpayKeyId ? 'configured' : 'using env fallback'}
+                Razorpay {c.razorpayKeyId ? 'configured' : 'not set up: no online payments'}
               </div>
             </Link>
           ))}

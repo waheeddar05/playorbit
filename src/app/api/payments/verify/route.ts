@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { getAuthenticatedUser } from '@/lib/auth';
-import { verifyPaymentSignatureForCenter } from '@/lib/razorpay';
+import { verifyPaymentSignatureForCenter, RazorpayNotConfiguredError } from '@/lib/razorpay';
 import {
   executeResourceBooking,
   ResourceBookingBodySchema,
@@ -103,12 +103,25 @@ export async function POST(req: NextRequest) {
 
     // Verify signature against the center's Razorpay secret. Different
     // centers can have different merchant accounts with different keys.
-    const isValid = await verifyPaymentSignatureForCenter({
-      centerId: payment.centerId,
-      orderId: razorpay_order_id,
-      paymentId: razorpay_payment_id,
-      signature: razorpay_signature,
-    });
+    let isValid: boolean;
+    try {
+      isValid = await verifyPaymentSignatureForCenter({
+        centerId: payment.centerId,
+        orderId: razorpay_order_id,
+        paymentId: razorpay_payment_id,
+        signature: razorpay_signature,
+      });
+    } catch (err) {
+      if (!(err instanceof RazorpayNotConfiguredError)) throw err;
+      // The center lost its keys mid-checkout. There is no fallback account
+      // to check against, and this isn't a bad signature, so leave the
+      // payment as it is: the reconciler picks it up once keys are back.
+      log.error(baseCtx, `Cannot verify: ${err.message}`);
+      return NextResponse.json(
+        { error: 'We could not confirm this payment yet. If money was taken, it will be booked or refunded automatically.' },
+        { status: 503 },
+      );
+    }
 
     if (!isValid) {
       log.error(baseCtx, 'Invalid Razorpay signature on verify');
