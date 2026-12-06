@@ -21,6 +21,12 @@ vi.mock('@/lib/auth', () => ({ getAuthenticatedUser: async () => ({ id: 'usr_1',
 const resolveCurrentCenter = vi.fn();
 vi.mock('@/lib/centers', () => ({ resolveCurrentCenter: (...a: unknown[]) => resolveCurrentCenter(...a) }));
 vi.mock('@/lib/policy', () => ({ isPolicyEnabled: async () => true }));
+const isWalletEnabled = vi.fn();
+const getWalletBalance = vi.fn();
+vi.mock('@/lib/wallet', () => ({
+  isWalletEnabled: (...a: unknown[]) => isWalletEnabled(...a),
+  getWalletBalance: (...a: unknown[]) => getWalletBalance(...a),
+}));
 
 const sdkConstructed = vi.fn();
 const ordersCreate = vi.fn();
@@ -46,6 +52,8 @@ beforeEach(() => {
   vi.stubEnv('NEXT_PUBLIC_RAZORPAY_KEY_ID', 'rzp_live_env');
   for (const m of [centerFindUnique, packageFindUnique, paymentCreate, resolveCurrentCenter, sdkConstructed, ordersCreate]) m.mockReset();
   resolveCurrentCenter.mockResolvedValue(ABCA);
+  isWalletEnabled.mockResolvedValue(true);
+  getWalletBalance.mockResolvedValue(0);
   ordersCreate.mockResolvedValue({ id: 'order_1', amount: 200000, currency: 'INR' });
   paymentCreate.mockResolvedValue({ id: 'pmt_1' });
 });
@@ -126,6 +134,70 @@ describe('POST /api/payments/create-order', () => {
       packageId: 'pkg_1',
       centerId: 'ctr_abca',
       note: 'kept in the Razorpay notes only',
+    });
+  });
+
+  describe('package price', () => {
+    const OWN_KEYS = {
+      id: 'ctr_abca', name: 'ABCA, Kharadi',
+      razorpayKeyId: 'rzp_live_abca_price', razorpayKeySecret: 'abca_price_secret', razorpayWebhookSecret: null,
+    };
+    beforeEach(() => {
+      centerFindUnique.mockResolvedValue(OWN_KEYS);
+      packageFindUnique.mockResolvedValue({ id: 'pkg_1', centerId: 'ctr_abca', isActive: true, price: 2000 });
+    });
+
+    it('refuses an online amount below the package price', async () => {
+      const res = await POST(req({ ...packageBody, amount: 1 }));
+
+      expect(res.status).toBe(409);
+      expect(await res.json()).toMatchObject({ code: 'PRICE_MISMATCH' });
+      expect(ordersCreate).not.toHaveBeenCalled();
+      expect(paymentCreate).not.toHaveBeenCalled();
+    });
+
+    it("refuses a wallet part the player's wallet can't cover", async () => {
+      getWalletBalance.mockResolvedValue(500);
+
+      const res = await POST(req({ ...packageBody, amount: 1000, walletDeduction: 1000 }));
+
+      expect(res.status).toBe(409);
+      expect(getWalletBalance).toHaveBeenCalledWith('usr_1', 'ctr_abca');
+      expect(ordersCreate).not.toHaveBeenCalled();
+    });
+
+    it('refuses a wallet part where wallet payments are off', async () => {
+      isWalletEnabled.mockResolvedValue(false);
+      getWalletBalance.mockResolvedValue(5000);
+
+      const res = await POST(req({ ...packageBody, amount: 1800, walletDeduction: 200 }));
+
+      expect(res.status).toBe(409);
+      expect(ordersCreate).not.toHaveBeenCalled();
+    });
+
+    it('refuses an amount that is not a number', async () => {
+      const res = await POST(req({ ...packageBody, amount: '1' }));
+
+      expect(res.status).toBe(400);
+      expect(ordersCreate).not.toHaveBeenCalled();
+    });
+
+    it('refuses a wallet amount that is not a number', async () => {
+      const res = await POST(req({ ...packageBody, amount: 1800, walletDeduction: '200' }));
+
+      expect(res.status).toBe(400);
+      expect(ordersCreate).not.toHaveBeenCalled();
+    });
+
+    it('accepts an online part plus a covered wallet part that add up to the price', async () => {
+      getWalletBalance.mockResolvedValue(300);
+
+      const res = await POST(req({ ...packageBody, amount: 1800, walletDeduction: 200 }));
+
+      expect(res.status).toBe(200);
+      expect(ordersCreate.mock.calls[0][0].amount).toBe(180000);
+      expect(paymentCreate.mock.calls[0][0].data.metadata).toMatchObject({ packageId: 'pkg_1', walletDeduction: 200 });
     });
   });
 

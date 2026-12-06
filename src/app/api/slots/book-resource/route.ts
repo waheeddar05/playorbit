@@ -47,6 +47,7 @@ import { getOperatorSlotCapacity } from '@/lib/operatorAssign';
 import { getTimeSlab, getTimeSlabConfig } from '@/lib/pricing';
 import { resolveResourceTimingCharge, type ExtraChargeRules } from '@/lib/packages';
 import { getPolicyValue } from '@/lib/policy';
+import { canPayCash } from '@/lib/cash-payment';
 import {
   getCenterRecurringDiscountRules,
   recurringRuleMatches,
@@ -239,10 +240,14 @@ export async function POST(req: NextRequest) {
     // ABCA path applies.
     const slotPaymentRequired = await isSlotPaymentRequired(center.id);
     if (slotPaymentRequired) {
-      const isCashPath = body.paymentMethod === 'CASH';
+      const isBookerSuperAdmin = !!user.isSuperAdmin;
+      // Cash is an exemption only for people the center lets pay cash, the
+      // same rule /api/payments/config uses to show the option. Otherwise
+      // anyone could skip online payment by sending paymentMethod=CASH.
+      const isCashPath =
+        body.paymentMethod === 'CASH' && (isBookerSuperAdmin || (await canPayCash(center.id, user.id)));
       const isWalletPath = body.paymentMethod === 'WALLET';
       const isPackagePath = !!body.userPackageId;
-      const isBookerSuperAdmin = !!user.isSuperAdmin;
       if (!isCashPath && !isWalletPath && !isPackagePath && !isBookerSuperAdmin) {
         // Defer to the client: it should have gone through the Razorpay
         // flow. Surface a clear 402 so the UI can prompt re-payment.

@@ -113,7 +113,7 @@ export default function PackagesPage() {
   const [useWalletForPkg, setUseWalletForPkg] = useState(false);
   const [walletBalance, setWalletBalance] = useState<number>(0);
 
-  const { config: paymentConfig } = usePaymentConfig();
+  const { config: paymentConfig, loading: paymentConfigLoading } = usePaymentConfig();
   const { initiatePayment, processing: paymentProcessing } = useRazorpay({
     onSuccess: () => {
       setMessage({ text: 'Package purchased successfully!', type: 'success' });
@@ -229,6 +229,18 @@ export default function PackagesPage() {
 
     const pkg = packages.find(p => p.id === packageId);
     if (!pkg) return;
+
+    // Without payment settings we can't tell whether this package must be
+    // paid online, so don't fall through to the free/offline purchase.
+    if (!paymentConfig) {
+      setMessage({
+        text: paymentConfigLoading
+          ? 'Still loading payment settings. Try again in a moment.'
+          : "Couldn't load payment settings. Please refresh and try again.",
+        type: 'error',
+      });
+      return;
+    }
 
     const walletDeduction = useWalletForPkg && walletBalance > 0 ? Math.min(walletBalance, pkg.price) : 0;
     const amountAfterWallet = pkg.price - walletDeduction;

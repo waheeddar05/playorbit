@@ -107,7 +107,12 @@ export function usePaymentConfig() {
 
   useEffect(() => {
     fetch('/api/payments/config')
-      .then((res) => res.json())
+      .then((res) => {
+        // A failed load must not read as "payments off": callers would skip
+        // payment. Leave config null so they can refuse instead.
+        if (!res.ok) throw new Error(`payment config ${res.status}`);
+        return res.json();
+      })
       .then(setConfig)
       .catch(() => setConfig(null))
       .finally(() => setLoading(false));
