@@ -8,6 +8,7 @@ import {
   fetchPaymentStatus,
   type PaymentStatus,
 } from './pending-payment';
+import { useCenter } from './center-context';
 
 interface KitRentalConfig {
   enabled: boolean;
@@ -116,6 +117,9 @@ export function usePaymentConfig() {
 }
 
 export function useRazorpay(options: UseRazorpayOptions = {}, paymentEnabled = true) {
+  // The center this page was built for. create-order refuses when the
+  // cookie has moved to another center since (a switch in another tab).
+  const { currentCenterId } = useCenter();
   const [processing, setProcessing] = useState(false);
   const [scriptLoaded, setScriptLoaded] = useState(false);
 
@@ -158,6 +162,7 @@ export function useRazorpay(options: UseRazorpayOptions = {}, paymentEnabled = t
             metadata: params.metadata,
             walletDeduction: params.walletDeduction,
             bookingPayload: params.bookingPayload,
+            centerId: currentCenterId,
           }),
         });
 
@@ -303,6 +308,21 @@ export function useRazorpay(options: UseRazorpayOptions = {}, paymentEnabled = t
                   return;
                 }
 
+                // 503: the server can't confirm the payment right now (the
+                // center's Razorpay setup is missing). The money is taken, so
+                // handle it like a lost request: keep the stored record for
+                // the app-wide watcher and report pending, not failed.
+                if (verifyRes.status === 503) {
+                  verifying = false;
+                  if (await resolveFromServer()) return;
+                  const data = (await verifyRes.json().catch(() => null)) as { error?: string } | null;
+                  const pendingMsg = data?.error || "We couldn't confirm your payment yet. Please don't pay again.";
+                  if (options.onPending) options.onPending(pendingMsg);
+                  else options.onFailure?.(pendingMsg);
+                  settle(null);
+                  return;
+                }
+
                 // The server has seen the payment from here on; whatever
                 // it says is the outcome, recovery included.
                 clearPendingPayment(order.paymentId);
@@ -366,7 +386,7 @@ export function useRazorpay(options: UseRazorpayOptions = {}, paymentEnabled = t
         return null;
       }
     },
-    [scriptLoaded, options],
+    [scriptLoaded, options, currentCenterId],
   );
 
   return { initiatePayment, processing, scriptLoaded };
