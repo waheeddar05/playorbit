@@ -3,7 +3,7 @@
 /**
  * Client-side read of `GET /api/shop/status` — the store's launch state
  * for the current center — shared by every highlight (Navbar, BottomNav,
- * landing page, the /slots promo strip) through one module-level cache
+ * landing page) through one module-level cache
  * so a page with three highlights makes one request, not three.
  *
  * The cache lives for the page load. Center switches reload the page
