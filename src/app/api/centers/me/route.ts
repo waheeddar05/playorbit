@@ -13,10 +13,15 @@ import { sanitizeApiError } from '@/lib/api-errors';
  * audience=user (default) — every active center. Used by the public
  *   user-side selector (in the Navbar). Centers are public; permissions
  *   are enforced per-route.
- * audience=admin — only the centers where the current user holds an
- *   ADMIN membership (super admins still see every active center).
- *   Used by the admin sidebar switcher so an ABCA admin can't accidentally
- *   start editing Toplay's data via a cookie flip.
+ * audience=admin — only the centers where the current user can open the
+ *   admin panel: an ADMIN or MODERATOR membership (super admins still see
+ *   every active center). Used by the admin sidebar switcher so an ABCA
+ *   admin can't accidentally start editing Toplay's data via a cookie flip.
+ *
+ * Both audiences also return `currentCenter`, the center this request
+ * resolved to, which may sit outside `centers` (an admin on a center they
+ * don't run, a super admin on an inactive one). Switchers name it from
+ * here rather than showing some other center in its place.
  */
 export async function GET(req: NextRequest) {
   try {
@@ -74,6 +79,16 @@ export async function GET(req: NextRequest) {
         : null,
       centers,
       currentCenterId: current?.id ?? null,
+      currentCenter: current
+        ? {
+            id: current.id,
+            slug: current.slug,
+            name: current.name,
+            shortName: current.shortName,
+            isActive: current.isActive,
+            bookingModel: current.bookingModel,
+          }
+        : null,
       cookieName: CENTER_COOKIE,
     });
   } catch (error) {
@@ -91,9 +106,11 @@ export async function GET(req: NextRequest) {
 }
 
 /**
- * Centers the current user can administer:
+ * Centers the current user can open the admin panel at:
  *   - super admins → every active center
- *   - admins → only the centers where they hold an ADMIN membership
+ *   - admins and moderators → the centers where they hold an ADMIN or
+ *     MODERATOR membership (moderators are restricted admins: the user-side
+ *     Admin button and requireCenterAdmin let them in too)
  *   - everyone else → empty list (admin sidebar will hide the switcher)
  */
 async function listAdminCenters(user: Awaited<ReturnType<typeof getAuthenticatedUser>>) {
@@ -105,12 +122,16 @@ async function listAdminCenters(user: Awaited<ReturnType<typeof getAuthenticated
       select: { id: true, slug: true, name: true, shortName: true, isActive: true, bookingModel: true },
     });
   }
-  const adminCenterIds = user.centerMemberships
-    .filter((m) => m.role === 'ADMIN')
-    .map((m) => m.centerId);
-  if (adminCenterIds.length === 0) return [];
+  const panelCenterIds = [
+    ...new Set(
+      user.centerMemberships
+        .filter((m) => m.role === 'ADMIN' || m.role === 'MODERATOR')
+        .map((m) => m.centerId),
+    ),
+  ];
+  if (panelCenterIds.length === 0) return [];
   return prisma.center.findMany({
-    where: { id: { in: adminCenterIds }, isActive: true },
+    where: { id: { in: panelCenterIds }, isActive: true },
     orderBy: { displayOrder: 'asc' },
     select: { id: true, slug: true, name: true, shortName: true, isActive: true, bookingModel: true },
   });

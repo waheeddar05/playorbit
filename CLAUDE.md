@@ -225,7 +225,9 @@ The `User.isSuperAdmin` boolean column is the source of truth. Super admins bypa
 - API routes: `/api/admin/centers`, `/api/admin/centers/[id]`, `/api/admin/centers/[id]/{machines,resources,members,policies}`, `/api/admin/machine-types`
 
 ### Center switcher (admin sidebar)
-`src/components/admin/CenterSwitcher.tsx` shows the active center and lets admins/super-admins switch via `POST /api/centers/select`, which sets the `selectedCenterId` cookie and reloads. Hidden when the user has only one center option.
+`src/components/admin/CenterSwitcher.tsx` (desktop sidebar, and `compact` in the phone header) shows the active center and lets the user switch via `POST /api/centers/select`, which sets the `selectedCenterId` cookie and remounts the app. Its list comes from `/api/centers/me?audience=admin`: the centers where the user holds an ADMIN or MODERATOR membership, or every active center for a super admin.
+
+It always names the center the panel is actually on (the cookie's center), even when that center isn't in the list. It never shows another center in its place: it used to fall back to the first listed center, so an admin who opened the panel on a center they don't run (Rahul on a new center, Dec 2026) read "TopPlay" while every request went to the other center. Such a center is shown amber with **No admin access**, and the dropdown offers the user's own centers. Its name comes from the user-side center context, or from `currentCenter` in the `/api/centers/me` payload (a super admin's inactive center is in neither list, and shows as Inactive). The switcher is hidden only when the user runs no centers, or runs exactly one and is on it.
 
 ### User-side center experience (phase 4)
 - `CenterProvider` in `src/lib/center-context.tsx` is mounted via `Providers.tsx`. Any user-app component can call `useCenter()` to read `{ centers, currentCenter, switchTo, refresh }`.
