@@ -59,18 +59,29 @@ describe('POST /api/packages/purchase', () => {
 
     const res = await POST(req({ packageId: 'pkg_1', paymentMethod: 'WALLET', walletDeduction: 1 }));
 
-    expect(res.status).toBe(402);
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ code: 'PRICE_MISMATCH' });
     expect(userPackageCreate).not.toHaveBeenCalled();
     expect(debitWallet).not.toHaveBeenCalled();
   });
 
-  it('lets the wallet pay the whole price there', async () => {
+  it('lets the wallet pay the whole price there, debiting exactly the price', async () => {
     paymentRequired(true);
 
-    const res = await POST(req({ packageId: 'pkg_1', paymentMethod: 'WALLET', walletDeduction: 2000 }));
+    const res = await POST(req({ packageId: 'pkg_1', paymentMethod: 'WALLET', walletDeduction: 2000.004 }));
 
     expect(res.status).toBe(201);
     expect(debitWallet).toHaveBeenCalledWith('usr_1', 'ctr_topplay', 2000, 'DEBIT_BOOKING', 'Package purchase: Gold', 'up_1');
+  });
+
+  it('refuses a wallet amount other than the price there (stale price)', async () => {
+    paymentRequired(true);
+
+    const res = await POST(req({ packageId: 'pkg_1', paymentMethod: 'WALLET', walletDeduction: 2500 }));
+
+    expect(res.status).toBe(409);
+    expect(userPackageCreate).not.toHaveBeenCalled();
+    expect(debitWallet).not.toHaveBeenCalled();
   });
 
   it('still grants offline purchases where the center takes no online payment', async () => {

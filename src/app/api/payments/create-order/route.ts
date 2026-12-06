@@ -11,6 +11,7 @@ import {
   isPackagePaymentRequired,
   RazorpayNotConfiguredError,
 } from '@/lib/razorpay';
+import { getWalletBalance, isWalletEnabled } from '@/lib/wallet';
 
 const NOT_CONFIGURED = (centerName: string) =>
   NextResponse.json(
@@ -75,9 +76,17 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    if (!type || !amount || amount <= 0) {
+    if (!type || typeof amount !== 'number' || !Number.isFinite(amount) || amount <= 0) {
       return NextResponse.json({ error: 'Invalid payment type or amount' }, { status: 400 });
     }
+    if (
+      walletDeduction !== undefined &&
+      walletDeduction !== null &&
+      (typeof walletDeduction !== 'number' || !Number.isFinite(walletDeduction) || walletDeduction < 0)
+    ) {
+      return NextResponse.json({ error: 'Invalid wallet amount' }, { status: 400 });
+    }
+    const walletPart = walletDeduction || 0;
 
     // Validate based on type
     if (type === 'PACKAGE_PURCHASE') {
@@ -102,8 +111,29 @@ export async function POST(req: NextRequest) {
           { status: 409 },
         );
       }
-      if (amount > pkg.price) {
-        return NextResponse.json({ error: 'Amount exceeds package price' }, { status: 400 });
+      // The online amount plus the wallet part must be exactly the package
+      // price. Completion grants the package for whatever was paid, so
+      // without this a tampered request could buy any package for ₹1.
+      if (Math.round((amount + walletPart) * 100) !== Math.round(pkg.price * 100)) {
+        return NextResponse.json(
+          { error: "This package's price has changed. Reload the page and try again.", code: 'PRICE_MISMATCH' },
+          { status: 409 },
+        );
+      }
+      // The wallet part is collected when the payment completes. Check it
+      // exists now, so nobody pays online for a package their wallet can't
+      // finish.
+      if (walletPart > 0) {
+        const [walletOn, balance] = await Promise.all([
+          isWalletEnabled(center.id),
+          getWalletBalance(user.id, center.id),
+        ]);
+        if (!walletOn || balance < walletPart) {
+          return NextResponse.json(
+            { error: "Your wallet balance doesn't cover that part any more. Reload the page and try again." },
+            { status: 409 },
+          );
+        }
       }
     }
 
@@ -155,7 +185,7 @@ export async function POST(req: NextRequest) {
           receipt,
           packageId: packageId || null,
           slots: slots || null,
-          walletDeduction: walletDeduction || 0,
+          walletDeduction: walletPart,
           ...(bookingPayload ? { bookingPayload: bookingPayload as unknown as Prisma.InputJsonValue } : {}),
         } as Prisma.InputJsonValue,
       },
