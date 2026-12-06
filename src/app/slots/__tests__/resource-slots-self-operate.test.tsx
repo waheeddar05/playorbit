@@ -35,7 +35,6 @@ vi.mock('@/lib/useRazorpay', () => ({
 }));
 vi.mock('@/lib/center-context', () => ({ useCenter: () => stable.center }));
 vi.mock('@/lib/current-user', () => ({ useCurrentUser: () => stable.user }));
-vi.mock('@/components/shop/MarketplacePromoBanner', () => ({ MarketplacePromoBanner: () => null }));
 vi.mock('@/components/ContactFooter', () => ({ ContactFooter: () => null }));
 
 import ResourceSlotsPage from '../ResourceSlotsPage';
@@ -239,5 +238,16 @@ describe('ResourceSlotsPage — self operate', () => {
     const [, body] = apiPost.mock.calls[0] as [string, Record<string, unknown>];
     expect(body.operationMode).toBe('SELF_OPERATE');
     expect(body.machineId).toBe('m_yantra');
+  });
+});
+
+describe('ResourceSlotsPage — no Cricket Store card', () => {
+  // The store card used to sit above "Book Your Slot". It was taken off
+  // the booking screen on request; the store keeps its own tab.
+  it('opens straight on the booking form, with no store card above it', async () => {
+    setup({});
+    expect(await screen.findByRole('heading', { name: 'Book Your Slot' })).toBeInTheDocument();
+    expect(screen.queryByText('Cricket Store')).not.toBeInTheDocument();
+    expect(document.querySelector('a[href^="/shop"]')).toBeNull();
   });
 });
