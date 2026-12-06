@@ -67,9 +67,9 @@ export function CenterPaymentTab({
   return (
     <form onSubmit={save} className="space-y-5">
       <Banner kind="info">
-        Per-center Razorpay credentials. When set, payments at this center route to this account.
-        When blank, the platform falls back to <code>RAZORPAY_KEY_ID</code> / <code>RAZORPAY_KEY_SECRET</code> from env.
-        The webhook secret below applies either way.
+        This center&apos;s own Razorpay account. Every payment, refund and webhook here uses these keys,
+        and there is no platform fallback: while the key id or key secret is blank, this center
+        can&apos;t take online payments.
       </Banner>
 
       <div className="rounded-xl border border-amber-500/20 bg-amber-500/5 p-3 flex items-start gap-2 text-amber-200/90 text-xs">
@@ -97,7 +97,7 @@ export function CenterPaymentTab({
 
       <Field
         label="Razorpay Webhook Secret"
-        help="Verifies incoming webhooks, even when the keys above are blank. In Razorpay, point the webhook at https://www.playorbit.in/api/webhooks/razorpay (with www: the bare domain redirects, and Razorpay disables a webhook that keeps failing)."
+        help="Verifies this center's incoming webhooks. In Razorpay, point the webhook at https://www.playorbit.in/api/webhooks/razorpay (with www: the bare domain redirects, and Razorpay disables a webhook that keeps failing)."
       >
         <TextInput
           type="text"

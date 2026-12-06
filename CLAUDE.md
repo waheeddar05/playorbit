@@ -181,9 +181,9 @@ Tests use Vitest with jsdom environment. Path alias `@` maps to `./src`. Setup f
 
 ## Key Environment Variables
 
-`POOLED_DATABASE_URL` (runtime queries via Prisma Postgres's PgBouncer pooler, `pooled.db.prisma.io`; never add `pgbouncer=true` — it costs ~300ms per query; when unset the app falls back to `PRISMA_DATABASE_URL`, the Accelerate URL retired 1 Dec 2026), `DATABASE_URL` / `POSTGRES_URL` (direct, for scripts and migrations), `NEXTAUTH_SECRET`, `NEXTAUTH_URL`, `JWT_SECRET`, `FAST2SMS_API_KEY`, `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `SUPER_ADMIN_MOBILE` (super-admin bootstrap — the phone-keyed one that actually works), `SUPER_ADMIN_EMAIL`, `INITIAL_ADMIN_MOBILE`, `OTP_MAX_ATTEMPTS`, `OTP_GLOBAL_PER_MINUTE`, `GOOGLE_LOGIN_ENABLED` (off). See `.env.example` for full list.
+`POOLED_DATABASE_URL` (runtime queries via Prisma Postgres's PgBouncer pooler, `pooled.db.prisma.io`; never add `pgbouncer=true` — it costs ~300ms per query; when unset the app falls back to `PRISMA_DATABASE_URL`, the Accelerate URL retired 1 Dec 2026), `DATABASE_URL` / `POSTGRES_URL` (direct, for scripts and migrations), `NEXTAUTH_SECRET`, `NEXTAUTH_URL`, `JWT_SECRET`, `FAST2SMS_API_KEY`, `SUPER_ADMIN_MOBILE` (super-admin bootstrap — the phone-keyed one that actually works), `SUPER_ADMIN_EMAIL`, `INITIAL_ADMIN_MOBILE`, `OTP_MAX_ATTEMPTS`, `OTP_GLOBAL_PER_MINUTE`, `GOOGLE_LOGIN_ENABLED` (off). See `.env.example` for full list.
 
-`RAZORPAY_KEY_ID` / `RAZORPAY_KEY_SECRET` are now treated as the **fallback** for any center that hasn't configured its own keys. Each `Center` row may store `razorpayKeyId` / `razorpayKeySecret` / `razorpayWebhookSecret`; the payment helper picks center-specific keys when present (phase 6 — pending).
+There are **no Razorpay env vars**. Every center's Razorpay keys live on its `Center` row (`razorpayKeyId` / `razorpayKeySecret` / `razorpayWebhookSecret`, set in Admin → Centers → Payment), and nothing falls back to a platform account. See *Per-center Razorpay* below.
 
 ## Multi-Center Architecture
 
@@ -465,11 +465,12 @@ Every signed-in user can open their profile from the Navbar's profile icon (desk
 
 ### Per-center Razorpay (phase 6)
 
-Each `Center` row may store its own `razorpayKeyId`, `razorpayKeySecret`, and `razorpayWebhookSecret`. When set, every Razorpay operation for that center routes to its own merchant account; centers without keys fall back to the env (`RAZORPAY_KEY_ID` / `RAZORPAY_KEY_SECRET` / `RAZORPAY_WEBHOOK_SECRET`). A center's own `razorpayWebhookSecret` applies even on the env keys: ABCA takes payments on the env account but verifies its webhook with the secret on its center row.
+Each `Center` row stores its own `razorpayKeyId`, `razorpayKeySecret`, and `razorpayWebhookSecret`, and every Razorpay operation for that center uses its own merchant account. There is **no fallback** of any kind: no `RAZORPAY_*` env var is read, and a center without its own key id and key secret cannot take online payments (create-order answers 503 `RAZORPAY_NOT_CONFIGURED`; nothing is charged). This is deliberate: a misconfigured center must fail loudly instead of collecting money into another center's account. A package is only sold by its own center (create-order answers 409 otherwise).
 
 **Helpers in `src/lib/razorpay.ts`**:
-- `getCenterRazorpayCredentials(centerId)` — returns `{ keyId, keySecret, webhookSecret, fromEnvFallback }` or null.
-- `getRazorpayInstanceForCenter(centerId)` — cached SDK client per center (keyed by `centerId`, env fallback under `__env__`).
+- `getCenterRazorpayCredentials(centerId)` — the center's own `{ keyId, keySecret, webhookSecret }`, or null when it has no keys.
+- `getCenterWebhookSecret(centerId)` — the center's own webhook secret, or null.
+- `getRazorpayInstanceForCenter(centerId)` — cached SDK client for the center's own account (keyed by key id + secret hash, so rotated keys apply at once); throws `RazorpayNotConfiguredError` when the center has no keys.
 - `createRazorpayOrder({ centerId, amount, receipt, notes })` — adds `centerId` to order notes automatically.
 - `verifyPaymentSignatureForCenter({ centerId, ... })` — looks up secret + verifies HMAC.
 - `verifyPaymentSignatureWithSecret({ keySecret, ... })` — sync version when caller already has the secret.
@@ -477,11 +478,9 @@ Each `Center` row may store its own `razorpayKeyId`, `razorpayKeySecret`, and `r
 - `initiateRefund({ centerId, paymentId, amount, notes })` — refunds against the originating center's account.
 - `fetchPaymentDetails(centerId, paymentId)` — fetch via the center's account.
 
-The legacy `getRazorpayInstance()` and `verifyPaymentSignature(...)` are deprecated env-only shims kept for any unmigrated callers.
+**Webhook routing** (`/api/webhooks/razorpay`): all centers point their dashboards at the same URL. The handler reads the body, looks up the local `Payment` row by `razorpayOrderId` to identify the center, then verifies the signature with that center's own webhook secret only (no fallback; a center without one gets 500 and nothing is processed). Without a valid signature the request is rejected. Events PlayOrbit has nothing to do with (no order_id, or an order with no matching Payment row) get 200 with no action, so Razorpay doesn't retry them and disable the webhook. Point every dashboard at `https://www.playorbit.in/api/webhooks/razorpay`, with www: the bare domain answers 307, Razorpay counts a redirect as a failed delivery, and it disables a webhook after a day of failures. The handler acts on `payment.captured` only. Refunds never go through the webhook: they are API calls paid out of the account balance.
 
-**Webhook routing** (`/api/webhooks/razorpay`): all centers point their dashboards at the same URL. The handler reads the body, looks up the local `Payment` row by `razorpayOrderId` to identify the center, then verifies the signature with that center's webhook secret (env fallback if unset). Without a valid signature the request is rejected; without a matching Payment row the webhook returns `no_record` (200 OK so Razorpay doesn't retry). Point every dashboard at `https://www.playorbit.in/api/webhooks/razorpay`, with www: the bare domain answers 307, Razorpay counts a redirect as a failed delivery, and it disables a webhook after a day of failures. The handler acts on `payment.captured` only. Refunds never go through the webhook: they are API calls paid out of the account balance.
-
-**Client init** (`/api/payments/config`): returns `razorpayKeyId` resolved from the user's current center, with env fallback. The client uses this to bootstrap Razorpay Checkout against the right merchant account.
+**Client init** (`/api/payments/config`): returns the current center's own `razorpayKeyId` ('' when it has none; no fallback). The client uses this to bootstrap Razorpay Checkout against the right merchant account.
 
 **Configuration UI**: super admin → `/admin/centers/[id]` → Payment tab. Secrets are masked on read and only re-sent when the admin types a new value.
 

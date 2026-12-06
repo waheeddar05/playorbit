@@ -6,10 +6,6 @@ import { getCenterRazorpayCredentials } from '@/lib/razorpay';
 import { getPolicyValue, isPolicyEnabled } from '@/lib/policy';
 import { DEFAULT_BOOKING_NOTICE } from '@/lib/client-constants';
 
-const ENV_RAZORPAY_PUBLIC_KEY = process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID
-  || process.env.RAZORPAY_KEY_ID
-  || '';
-
 // GET /api/payments/config - Payment config (includes cash payment eligibility)
 // NOTE: Resolves per-center overrides so admin toggles take effect for the
 // user's current center, not just globally.
@@ -58,9 +54,10 @@ export async function GET(req: NextRequest) {
     let userHasCashAccess = false;
     let centerRazorpayKeyId: string | null = null;
     if (center) {
-      // Resolve which Razorpay account the client should initialize against.
-      // This may be the center's own keyId or the env fallback. The secret
-      // never leaves the server.
+      // The center's own Razorpay key id. There is no platform fallback: a
+      // center without keys gets '' here and create-order refuses, so
+      // checkout never opens against another account. The secret never
+      // leaves the server.
       const creds = await getCenterRazorpayCredentials(center.id);
       centerRazorpayKeyId = creds?.keyId ?? null;
 
@@ -92,12 +89,8 @@ export async function GET(req: NextRequest) {
       paymentEnabled,
       slotPaymentRequired,
       packagePaymentRequired,
-      // Per-center keyId when the center configured one; env fallback
-      // otherwise. The client uses this to bootstrap the Razorpay
-      // checkout for the right merchant account.
-      razorpayKeyId: paymentEnabled
-        ? (centerRazorpayKeyId || ENV_RAZORPAY_PUBLIC_KEY)
-        : '',
+      // The center's own key id only ('' when it has none; no fallback).
+      razorpayKeyId: paymentEnabled ? (centerRazorpayKeyId ?? '') : '',
       cashPaymentEnabled: centerCashEnabled || userHasCashAccess,
       walletEnabled,
       kitRentalConfig,

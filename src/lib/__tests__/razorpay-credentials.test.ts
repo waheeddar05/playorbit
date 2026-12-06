@@ -1,14 +1,31 @@
+/**
+ * Every center uses its own Razorpay account and nothing falls back to the
+ * platform env vars: a center without keys must not be able to charge into
+ * another account, even with RAZORPAY_* set in the environment.
+ */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 const findUnique = vi.fn();
+const sdkConstructed = vi.fn();
 
 vi.mock('@/lib/prisma', () => ({
   prisma: { center: { findUnique: (...args: unknown[]) => findUnique(...args) } },
 }));
 vi.mock('@/lib/policy', () => ({ isPolicyEnabled: vi.fn() }));
-vi.mock('razorpay', () => ({ default: class {} }));
+vi.mock('razorpay', () => ({
+  default: class {
+    constructor(opts: unknown) {
+      sdkConstructed(opts);
+    }
+  },
+}));
 
-import { getCenterRazorpayCredentials } from '../razorpay';
+import {
+  getCenterRazorpayCredentials,
+  getCenterWebhookSecret,
+  getRazorpayInstanceForCenter,
+  RazorpayNotConfiguredError,
+} from '../razorpay';
 
 function center(overrides: Record<string, string | null>) {
   return {
@@ -21,18 +38,21 @@ function center(overrides: Record<string, string | null>) {
   };
 }
 
-describe('getCenterRazorpayCredentials', () => {
+describe('per-center Razorpay credentials (no fallback)', () => {
   beforeEach(() => {
+    // Present on purpose: none of these may ever be used.
     vi.stubEnv('RAZORPAY_KEY_ID', 'rzp_live_env');
     vi.stubEnv('RAZORPAY_KEY_SECRET', 'env_key_secret');
     vi.stubEnv('RAZORPAY_WEBHOOK_SECRET', 'env_webhook_secret');
+    vi.stubEnv('NEXT_PUBLIC_RAZORPAY_KEY_ID', 'rzp_live_env');
   });
   afterEach(() => {
     vi.unstubAllEnvs();
     findUnique.mockReset();
+    sdkConstructed.mockReset();
   });
 
-  it("uses the center's own account and webhook secret when it has keys", async () => {
+  it("returns the center's own account and webhook secret", async () => {
     findUnique.mockResolvedValue(
       center({
         razorpayKeyId: 'rzp_live_center',
@@ -41,46 +61,69 @@ describe('getCenterRazorpayCredentials', () => {
       }),
     );
 
-    const creds = await getCenterRazorpayCredentials('ctr_x');
-
-    expect(creds).toMatchObject({
+    expect(await getCenterRazorpayCredentials('ctr_x')).toEqual({
+      centerId: 'ctr_x',
+      centerName: 'Center X',
       keyId: 'rzp_live_center',
       keySecret: 'center_key_secret',
       webhookSecret: 'center_webhook_secret',
-      fromEnvFallback: false,
     });
   });
 
-  it("keeps the env keys but verifies webhooks with the center's own secret (ABCA)", async () => {
-    findUnique.mockResolvedValue(center({ razorpayWebhookSecret: 'abca_webhook_secret' }));
-
-    const creds = await getCenterRazorpayCredentials('ctr_x');
-
-    expect(creds).toMatchObject({
-      keyId: 'rzp_live_env',
-      keySecret: 'env_key_secret',
-      webhookSecret: 'abca_webhook_secret',
-      fromEnvFallback: true,
-    });
-  });
-
-  it('falls back to the env webhook secret when the center has none', async () => {
-    findUnique.mockResolvedValue(center({}));
-
-    const creds = await getCenterRazorpayCredentials('ctr_x');
-
-    expect(creds).toMatchObject({
-      keyId: 'rzp_live_env',
-      webhookSecret: 'env_webhook_secret',
-      fromEnvFallback: true,
-    });
-  });
-
-  it('returns null without keys anywhere, even if the center has a webhook secret', async () => {
-    vi.stubEnv('RAZORPAY_KEY_ID', '');
-    vi.stubEnv('RAZORPAY_KEY_SECRET', '');
-    findUnique.mockResolvedValue(center({ razorpayWebhookSecret: 'abca_webhook_secret' }));
+  it('returns null for a center without keys, even with platform env keys set', async () => {
+    findUnique.mockResolvedValue(center({ razorpayWebhookSecret: 'center_webhook_secret' }));
 
     expect(await getCenterRazorpayCredentials('ctr_x')).toBeNull();
+  });
+
+  it('returns null when only half of the key pair is set', async () => {
+    findUnique.mockResolvedValue(center({ razorpayKeyId: 'rzp_live_center' }));
+
+    expect(await getCenterRazorpayCredentials('ctr_x')).toBeNull();
+  });
+
+  it('returns null for an unknown center', async () => {
+    findUnique.mockResolvedValue(null);
+
+    expect(await getCenterRazorpayCredentials('ctr_missing')).toBeNull();
+  });
+
+  it("reads the webhook secret from the center only, never RAZORPAY_WEBHOOK_SECRET", async () => {
+    findUnique.mockResolvedValueOnce({ razorpayWebhookSecret: 'center_webhook_secret' });
+    expect(await getCenterWebhookSecret('ctr_x')).toBe('center_webhook_secret');
+
+    findUnique.mockResolvedValueOnce({ razorpayWebhookSecret: null });
+    expect(await getCenterWebhookSecret('ctr_x')).toBeNull();
+
+    findUnique.mockResolvedValueOnce(null);
+    expect(await getCenterWebhookSecret('ctr_missing')).toBeNull();
+  });
+
+  it('refuses to build an SDK client for a center without keys', async () => {
+    findUnique.mockResolvedValue(center({}));
+
+    const err = await getRazorpayInstanceForCenter('ctr_x').catch((e) => e);
+
+    expect(err).toBeInstanceOf(RazorpayNotConfiguredError);
+    expect(err.message).toBe('Online payments are not set up for Center X.');
+    expect(sdkConstructed).not.toHaveBeenCalled();
+  });
+
+  it("builds the client from the center's keys and picks up rotated keys at once", async () => {
+    findUnique.mockResolvedValue(
+      center({ razorpayKeyId: 'rzp_live_rot', razorpayKeySecret: 'secret_one' }),
+    );
+    const first = await getRazorpayInstanceForCenter('ctr_x');
+    const again = await getRazorpayInstanceForCenter('ctr_x');
+    expect(again).toBe(first);
+    expect(sdkConstructed).toHaveBeenCalledTimes(1);
+    expect(sdkConstructed).toHaveBeenCalledWith({ key_id: 'rzp_live_rot', key_secret: 'secret_one' });
+
+    findUnique.mockResolvedValue(
+      center({ razorpayKeyId: 'rzp_live_rot', razorpayKeySecret: 'secret_two' }),
+    );
+    const rotated = await getRazorpayInstanceForCenter('ctr_x');
+    expect(rotated).not.toBe(first);
+    expect(sdkConstructed).toHaveBeenLastCalledWith({ key_id: 'rzp_live_rot', key_secret: 'secret_two' });
   });
 });

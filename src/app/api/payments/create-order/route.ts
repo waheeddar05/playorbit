@@ -9,7 +9,17 @@ import {
   isPaymentEnabled,
   isSlotPaymentRequired,
   isPackagePaymentRequired,
+  RazorpayNotConfiguredError,
 } from '@/lib/razorpay';
+
+const NOT_CONFIGURED = (centerName: string) =>
+  NextResponse.json(
+    {
+      error: `Online payment isn't set up for ${centerName} yet. Nothing was charged. Please contact the center.`,
+      code: 'RAZORPAY_NOT_CONFIGURED',
+    },
+    { status: 503 },
+  );
 
 // POST /api/payments/create-order
 export async function POST(req: NextRequest) {
@@ -32,15 +42,14 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Payment gateway is not enabled' }, { status: 400 });
     }
 
-    // Resolve which Razorpay account this center uses. Required up front so
-    // the keyId returned to the client matches the merchant account that
-    // creates the order — otherwise Razorpay Checkout silently fails.
+    // This center's own Razorpay account; there is no platform fallback, so
+    // a center without keys refuses instead of charging into another
+    // account. Resolved up front so the keyId returned to the client
+    // matches the account that creates the order.
     const creds = await getCenterRazorpayCredentials(center.id);
     if (!creds) {
-      return NextResponse.json(
-        { error: 'Razorpay is not configured for this center' },
-        { status: 500 },
-      );
+      console.error(`[CreateOrder] center=${center.id} has payments on but no Razorpay keys`);
+      return NOT_CONFIGURED(center.name);
     }
 
     const body = await req.json();
@@ -71,6 +80,15 @@ export async function POST(req: NextRequest) {
       const pkg = await prisma.package.findUnique({ where: { id: packageId } });
       if (!pkg || !pkg.isActive) {
         return NextResponse.json({ error: 'Package not found or inactive' }, { status: 404 });
+      }
+      // The order is charged to the current center's account, so the
+      // package must be that center's: never charge one center for another
+      // center's package (e.g. a stale tab after switching centers).
+      if (pkg.centerId !== center.id) {
+        return NextResponse.json(
+          { error: 'This package belongs to a different center. Switch to that center and try again.' },
+          { status: 409 },
+        );
       }
       if (amount > pkg.price) {
         return NextResponse.json({ error: 'Amount exceeds package price' }, { status: 400 });
@@ -143,6 +161,13 @@ export async function POST(req: NextRequest) {
       centerThemeColor: center.themeColor,
     });
   } catch (error) {
+    if (error instanceof RazorpayNotConfiguredError) {
+      console.error(`[CreateOrder] ${error.message}`);
+      return NextResponse.json(
+        { error: `${error.message} Nothing was charged.`, code: 'RAZORPAY_NOT_CONFIGURED' },
+        { status: 503 },
+      );
+    }
     console.error('Create order error:', error);
     const message = error instanceof Error ? error.message : 'Failed to create payment order';
     return NextResponse.json({ error: message }, { status: 500 });
